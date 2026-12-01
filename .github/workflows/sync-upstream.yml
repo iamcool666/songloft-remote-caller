@@ -1,0 +1,75 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch and merge upstream main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/birdstudy-nj/songloft-remote-caller.git
+          git fetch origin main
+          git fetch upstream main
+
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date."
+            exit 0
+          fi
+
+          mkdir -p /tmp/fork-config/scripts /tmp/fork-config/workflows
+          cp scripts/release-plugin.mjs /tmp/fork-config/scripts/
+          cp scripts/gen-icons.mjs /tmp/fork-config/scripts/
+          cp .github/workflows/release.yml /tmp/fork-config/workflows/
+          cp .github/workflows/sync-upstream.yml /tmp/fork-config/workflows/
+          cp manifest.json /tmp/fork-config/manifest.json
+          cp plugin.json /tmp/fork-config/plugin.json
+          git show upstream/main:plugin.json > /tmp/fork-config/upstream-plugin.json
+
+          git merge --no-edit -X theirs upstream/main
+
+          mkdir -p scripts .github/workflows
+          cp /tmp/fork-config/scripts/* scripts/
+          cp /tmp/fork-config/workflows/* .github/workflows/
+          cp /tmp/fork-config/manifest.json manifest.json
+
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const local = JSON.parse(readFileSync('/tmp/fork-config/plugin.json', 'utf8'));
+          const upstream = JSON.parse(readFileSync('/tmp/fork-config/upstream-plugin.json', 'utf8'));
+          const repository = process.env.GITHUB_REPOSITORY;
+          const firstSync = !/^[a-f0-9]{40}$/.test(local.releaseSource || '');
+          const plugin = {
+            ...upstream,
+            version: local.version || upstream.version,
+            releaseSource: firstSync ? '' : local.releaseSource,
+            entryHash: local.entryHash || upstream.entryHash || '',
+            zipHash: local.zipHash || upstream.zipHash || '',
+            homepage: `https://github.com/${repository}`,
+            updateUrl: `https://raw.githubusercontent.com/${repository}/main/manifest.json`,
+          };
+          writeFileSync('plugin.json', JSON.stringify(plugin, null, 2) + '\n');
+          NODE
+
+          git add -A
+          git commit --allow-empty -m "chore(sync): merge upstream birdstudy-nj/songloft-remote-caller"
+          git push origin HEAD:main
