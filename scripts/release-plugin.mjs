@@ -183,33 +183,45 @@ while (true) {
   mainPlugin = JSON.parse(capture('git', ['show', 'origin/main:plugin.json']));
   const base = mainPlugin.releaseSource || capture('git', ['rev-parse', `v${mainPlugin.version}^{commit}`]);
   if (!/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid release source');
-  run('git', ['merge-base', '--is-ancestor', base, 'upstream/main']);
-
-  const pending = capture('git', ['log', '--reverse',
-    '--format=%H%x09%an%x09%s', `${base}..upstream/main`])
-    .split('\n').filter(Boolean).map(line => line.split('\t'))
-    .filter(([source, author, subject]) => !isVersionCommit(author, subject) &&
-      hasPackageChanges(capture('git', ['diff', '--name-only', '--no-renames',
-        `${source}^`, source]).split('\n').filter(Boolean)));
-
-  if (!pending.length) break;
-  const [source] = pending[0];
-  const existing = listReleases().find(item =>
-    !item.draft && !item.prerelease && releaseSource(item.body) === source);
-  if (existing) {
-    const existingPlugin = JSON.parse(capture('git', ['show', `${existing.tag_name}:plugin.json`]));
-    markPublished(source, existingPlugin.version, existingPlugin);
-    continue;
-  }
-
-  const version = nextVersion(mainPlugin.version);
-  const snapshot = join(tmpdir(), `remote-caller-${source}`);
-  run('git', ['worktree', 'add', '--detach', snapshot, source]);
+  // 上游可能发生历史重写/迁移；若当前发布基线不在 upstream/main 历史中，
+  // 保守跳过上游增量同步，继续处理 fork 自身的提交，避免整个发布流程被阻断。
+  let upstreamHistoryCompatible = true;
   try {
-    publish(source, version, snapshot);
-  } finally {
-    run('git', ['worktree', 'remove', '--force', snapshot]);
+    run('git', ['merge-base', '--is-ancestor', base, 'upstream/main']);
+  } catch {
+    upstreamHistoryCompatible = false;
+    console.warn(`[release] Base ${base} is not an ancestor of upstream/main; skip upstream delta and continue fork releases.`);
   }
+
+  if (upstreamHistoryCompatible) {
+    const pending = capture('git', ['log', '--reverse',
+      '--format=%H%x09%an%x09%s', `${base}..upstream/main`])
+      .split('\n').filter(Boolean).map(line => line.split('\t'))
+      .filter(([source, author, subject]) => !isVersionCommit(author, subject) &&
+        hasPackageChanges(capture('git', ['diff', '--name-only', '--no-renames',
+          `${source}^`, source]).split('\n').filter(Boolean)));
+
+    if (pending.length) {
+      const [source] = pending[0];
+      const existing = listReleases().find(item =>
+        !item.draft && !item.prerelease && releaseSource(item.body) === source);
+      if (existing) {
+        const existingPlugin = JSON.parse(capture('git', ['show', `${existing.tag_name}:plugin.json`]));
+        markPublished(source, existingPlugin.version, existingPlugin);
+      } else {
+        const version = nextVersion(mainPlugin.version);
+        const snapshot = join(tmpdir(), `remote-caller-${source}`);
+        run('git', ['worktree', 'add', '--detach', snapshot, source]);
+        try {
+          publish(source, version, snapshot);
+        } finally {
+          run('git', ['worktree', 'remove', '--force', snapshot]);
+        }
+      }
+      continue;
+    }
+  }
+  break;
 }
 
 // Fork-only commits (for example, merged feature PRs) are not part of upstream/main.
