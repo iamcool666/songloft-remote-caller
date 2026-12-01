@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-title" content="远程呼唤">\n    <link rel="manifest" href="static/manifest.webmanifest">
     <title>远程呼唤</title>
     <link rel="icon" href="static/icon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="static/icon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="static/icon.png">
     <style>
         /* ================= 独立 PWA 自动跟随系统深色模式 ================= */
         @media (prefers-color-scheme: dark) {
@@ -1590,15 +1590,8 @@
     <script>
         const APP_VERSION = '1.0.0';
 
-        // 第一时间截获 URL 参数，并在独立 PWA 窗口下将 iOS 桌面图标动态切换为 icon.png
+        // PWA 图标在 HTML 中直接声明为 PNG，避免 iOS 添加到主屏幕时读取 SVG 失败
         const INITIAL_SEARCH = window.location.search;
-        if (window.parent === window) {
-            const appleIcon = document.querySelector('link[rel="apple-touch-icon"]');
-            if (appleIcon) {
-                appleIcon.setAttribute('sizes', '180x180');
-                appleIcon.href = 'static/icon.png';
-            }
-        }
 
         const SVG_AVATAR = `<svg viewBox="0 0 24 24" width="22" height="22">
             <circle cx="9.5" cy="12" r="7.5" fill="#ffe082" stroke="#222" stroke-width="1.8"/>
