@@ -1763,7 +1763,7 @@
                             const { query, device_id } = msg.data;
                             if (selectedDevice && selectedDevice.did !== device_id) return;
                             if (query) {
-                                addHistory('remote', query, msg.data.id, msg.data.timestamp);
+                                addHistory('remote', query, msg.data.id || `${msg.data.account_id}:${device_id}:${msg.data.timestamp}`, msg.data.timestamp);
                                 showBotReply(query);
                                 interruptXiaoAi();
                             }
