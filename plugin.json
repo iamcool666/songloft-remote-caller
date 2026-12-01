@@ -13,7 +13,8 @@
   "permissions": [
     "storage",
     "fs",
-    "command"
+    "command",
+    "inter-plugin"
   ],
   "updateUrl": "https://raw.githubusercontent.com/iamcool666/songloft-remote-caller/main/manifest.json",
   "entryHash": "42d78ede470f42c4ba759b9bf4f17f03fce56942320f63db45627a1684f3e83c",
