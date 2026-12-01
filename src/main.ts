@@ -15,7 +15,7 @@ async function appendIntercomMessage(payload: any): Promise<void> {
     if (!id || !text) throw new Error('message id/text is required');
 
     const task = intercomWriteChain.then(async () => {
-        const stored: any = await songloft.storage.get(INTERCOM_MESSAGES_KEY);
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
         const messages: any[] = Array.isArray(stored) ? stored : [];
         if (messages.some(item => item && item.id === id)) return;
         messages.push({
@@ -27,7 +27,7 @@ async function appendIntercomMessage(payload: any): Promise<void> {
             text,
         });
         // 保留最近 2000 条；服务端存储是消息事实来源，页面关闭不会影响接收。
-        await songloft.storage.set(INTERCOM_MESSAGES_KEY, messages.slice(-2000));
+        await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-2000));
     });
     intercomWriteChain = task.catch(error => {
         songloft.log.error('[intercom] persist message failed: ' + String(error));
@@ -37,7 +37,7 @@ async function appendIntercomMessage(payload: any): Promise<void> {
 
 async function saveIntercomStatus(payload: any): Promise<void> {
     if (!payload || typeof payload !== 'object') return;
-    const status: any = await songloft.storage.get(INTERCOM_STATUS_KEY) || {};
+    const status: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY) || {};
     const key = String(payload.account_id || '') + ':' + String(payload.device_id || '');
     if (payload.active) {
         status[key] = {
@@ -50,7 +50,7 @@ async function saveIntercomStatus(payload: any): Promise<void> {
     } else {
         delete status[key];
     }
-    await songloft.storage.set(INTERCOM_STATUS_KEY, status);
+    await songloft.persistentStorage.set(INTERCOM_STATUS_KEY, status);
 }
 
 router.get('/messages', async (req: HTTPRequest) => {
@@ -60,7 +60,7 @@ router.get('/messages', async (req: HTTPRequest) => {
         const limit = Math.max(1, Math.min(500, Number(query.limit) || 200));
         const since = Math.max(0, Number(query.since) || 0);
         const deviceId = String(query.device_id || '');
-        const stored: any = await songloft.storage.get(INTERCOM_MESSAGES_KEY);
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
         const messages: any[] = Array.isArray(stored) ? stored : [];
         const data = messages.filter(item =>
             (!since || Number(item.timestamp) > since) &&
@@ -74,7 +74,7 @@ router.get('/messages', async (req: HTTPRequest) => {
 
 router.get('/intercom/status', async () => {
     try {
-        const stored: any = await songloft.storage.get(INTERCOM_STATUS_KEY);
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY);
         return jsonResponse({ success: true, data: stored || {} });
     } catch (e: any) {
         return jsonResponse({ success: false, error: e.message || String(e) }, 500);
