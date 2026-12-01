@@ -34,7 +34,7 @@ async function getVapidKeys(): Promise<{ publicKey: string; privateKey: string }
   if (saved?.publicKey && saved?.privateKey) return saved;
   let privateBytes: Uint8Array;
   do {
-    const hex = songloft.crypto.randomBytes(32).toString('hex');
+    const hex = crypto.randomBytes(32).toString('hex');
     privateBytes = Uint8Array.from(hex.match(/.{2}/g) || [], x => parseInt(x, 16));
   } while (!p256.utils.isValidPrivateKey(privateBytes));
   const publicBytes = p256.getPublicKey(privateBytes, false);
@@ -63,7 +63,7 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const serverPublic = unb64url(keys.publicKey);
   const sharedSecret = p256.getSharedSecret(serverPrivate, userPublic, false).slice(1);
   const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info\0'), userPublic, serverPublic), 32);
-  const saltHex = songloft.crypto.randomBytes(16).toString('hex');
+  const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
   const prk = hmac(sha256, salt, ikm);
   const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16);
