@@ -6,6 +6,7 @@ const router = createRouter();
 
 const INTERCOM_MESSAGES_KEY = 'intercom_messages_v1';
 const INTERCOM_STATUS_KEY = 'intercom_status_v1';
+const PUSH_SERVICE_URL = 'http://127.0.0.1:58092';
 let intercomWriteChain: Promise<void> = Promise.resolve();
 
 async function appendIntercomMessage(payload: any): Promise<void> {
@@ -28,6 +29,21 @@ async function appendIntercomMessage(payload: any): Promise<void> {
         });
         // 保留最近 2000 条；服务端存储是消息事实来源，页面关闭不会影响接收。
         await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-2000));
+        // Push is best-effort; the durable message record remains authoritative.
+        try {
+            await fetch(PUSH_SERVICE_URL + '/notify', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    title: payload.device_name ? '小爱音箱 · ' + String(payload.device_name) : '小爱音箱消息',
+                    body: text,
+                    tag: 'intercom-' + id,
+                    url: '/api/v1/jsplugin/remote-caller/'
+                })
+            });
+        } catch (pushError) {
+            songloft.log.warn('[intercom] push notification failed: ' + String(pushError));
+        }
     });
     intercomWriteChain = task.catch(error => {
         songloft.log.error('[intercom] persist message failed: ' + String(error));
@@ -52,6 +68,49 @@ async function saveIntercomStatus(payload: any): Promise<void> {
     }
     await songloft.persistentStorage.set(INTERCOM_STATUS_KEY, status);
 }
+
+
+router.get('/push/config', async () => {
+    try {
+        const response = await fetch(PUSH_SERVICE_URL + '/vapid-public-key');
+        if (!response.ok) throw new Error('push service returned ' + response.status);
+        const data: any = await response.json();
+        return jsonResponse({ success: true, publicKey: data.publicKey });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 503);
+    }
+});
+
+router.post('/push/subscribe', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body));
+        if (!payload || !payload.endpoint || !payload.keys) throw new Error('invalid push subscription');
+        const response = await fetch(PUSH_SERVICE_URL + '/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (!response.ok) throw new Error('push service returned ' + response.status);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 503);
+    }
+});
+
+router.post('/push/unsubscribe', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body));
+        const response = await fetch(PUSH_SERVICE_URL + '/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {})
+        });
+        if (!response.ok) throw new Error('push service returned ' + response.status);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 503);
+    }
+});
 
 router.get('/messages', async (req: HTTPRequest) => {
     try {
