@@ -1,7 +1,122 @@
 /// <reference types="@songloft/plugin-sdk" />
-import { jsonResponse, createRouter, HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk';
+import { jsonResponse, createRouter, parseQuery, HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk';
+import { getVapidPublicKey, savePushSubscription, removePushSubscription, sendPushNotification } from './webpush';
 
 const router = createRouter();
+
+
+const INTERCOM_MESSAGES_KEY = 'intercom_messages_v1';
+const INTERCOM_STATUS_KEY = 'intercom_status_v1';
+let intercomWriteChain: Promise<void> = Promise.resolve();
+
+async function appendIntercomMessage(payload: any): Promise<void> {
+    if (!payload || typeof payload !== 'object') throw new Error('invalid intercom payload');
+    const id = String(payload.id || '').trim();
+    const text = String(payload.text || '').trim();
+    if (!id || !text) throw new Error('message id/text is required');
+
+    const task = intercomWriteChain.then(async () => {
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
+        const messages: any[] = Array.isArray(stored) ? stored : [];
+        if (messages.some(item => item && item.id === id)) return;
+        messages.push({
+            id,
+            timestamp: Number(payload.timestamp) || Date.now(),
+            account_id: String(payload.account_id || ''),
+            device_id: String(payload.device_id || ''),
+            device_name: String(payload.device_name || ''),
+            text,
+        });
+        // 保留最近 2000 条；服务端存储是消息事实来源，页面关闭不会影响接收。
+        await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-2000));
+        // Push is best-effort; the durable message record remains authoritative.
+        await sendPushNotification({
+            title: payload.device_name ? '小爱音箱 · ' + String(payload.device_name) : '小爱音箱消息',
+            body: text,
+            tag: 'intercom-' + id,
+            url: '/api/v1/jsplugin/remote-caller/'
+        });
+    });
+    intercomWriteChain = task.catch(error => {
+        songloft.log.error('[intercom] persist message failed: ' + String(error));
+    });
+    await task;
+}
+
+async function saveIntercomStatus(payload: any): Promise<void> {
+    if (!payload || typeof payload !== 'object') return;
+    const status: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY) || {};
+    const key = String(payload.account_id || '') + ':' + String(payload.device_id || '');
+    if (payload.active) {
+        status[key] = {
+            account_id: String(payload.account_id || ''),
+            device_id: String(payload.device_id || ''),
+            device_name: String(payload.device_name || ''),
+            active: true,
+            timestamp: Number(payload.timestamp) || Date.now(),
+        };
+    } else {
+        delete status[key];
+    }
+    await songloft.persistentStorage.set(INTERCOM_STATUS_KEY, status);
+}
+
+
+router.get('/push/config', async () => {
+    try {
+        return jsonResponse({ success: true, publicKey: await getVapidPublicKey() });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/push/subscribe', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body));
+        await savePushSubscription(payload);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+router.post('/push/unsubscribe', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body));
+        await removePushSubscription(String(payload.endpoint || ''));
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+router.get('/messages', async (req: HTTPRequest) => {
+    try {
+        await intercomWriteChain;
+        const query = parseQuery(req.query);
+        const limit = Math.max(1, Math.min(500, Number(query.limit) || 200));
+        const since = Math.max(0, Number(query.since) || 0);
+        const deviceId = String(query.device_id || '');
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
+        const messages: any[] = Array.isArray(stored) ? stored : [];
+        const data = messages.filter(item =>
+            (!since || Number(item.timestamp) > since) &&
+            (!deviceId || item.device_id === deviceId)
+        ).slice(-limit);
+        return jsonResponse({ success: true, data, count: data.length });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.get('/intercom/status', async () => {
+    try {
+        const stored: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY);
+        return jsonResponse({ success: true, data: stored || {} });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
 
 // 缓存 static/silence.mp3 字节流，避免每次重复读盘解码
 let cachedSilenceBytes: Uint8Array | null = null;
@@ -378,7 +493,19 @@ router.post('/upload', async (req) => {
     }
 });
 
-function onInit(): void { songloft.log.info('remote-caller initialized'); }
+function onInit(): void {
+    songloft.comm.onMessage('miot.intercom.message', async (payload, from) => {
+        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
+        await appendIntercomMessage(payload);
+        return { stored: true };
+    });
+    songloft.comm.onMessage('miot.intercom.mode', async (payload, from) => {
+        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
+        await saveIntercomStatus(payload);
+        return { stored: true };
+    });
+    songloft.log.info('remote-caller initialized');
+}
 function onDeinit(): void { songloft.log.info('remote-caller deinitialized'); }
 function onHTTPRequest(req: HTTPRequest): HTTPResponse | Promise<HTTPResponse> { return router.handle(req); }
 
