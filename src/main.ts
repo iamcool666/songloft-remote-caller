@@ -456,7 +456,19 @@ router.post('/upload', async (req) => {
     }
 });
 
-function onInit(): void {\n    songloft.comm.onMessage('miot.intercom.message', async (payload, from) => {\n        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);\n        await appendIntercomMessage(payload);\n        return { stored: true };\n    });\n    songloft.comm.onMessage('miot.intercom.mode', async (payload, from) => {\n        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);\n        await saveIntercomStatus(payload);\n        return { stored: true };\n    });\n    songloft.log.info('remote-caller initialized');\n}
+function onInit(): void {
+    songloft.comm.onMessage('miot.intercom.message', async (payload, from) => {
+        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
+        await appendIntercomMessage(payload);
+        return { stored: true };
+    });
+    songloft.comm.onMessage('miot.intercom.mode', async (payload, from) => {
+        if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
+        await saveIntercomStatus(payload);
+        return { stored: true };
+    });
+    songloft.log.info('remote-caller initialized');
+}
 function onDeinit(): void { songloft.log.info('remote-caller deinitialized'); }
 function onHTTPRequest(req: HTTPRequest): HTTPResponse | Promise<HTTPResponse> { return router.handle(req); }
 
