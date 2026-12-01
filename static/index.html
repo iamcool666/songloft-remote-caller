@@ -1665,6 +1665,7 @@
             let lastProcessedLog = "";
             let wsReconnectTimer = null;
             let chatHistory = [];
+            const historyMessageIds = new Set();
 
             function showBotReply(text) {
                 if (!text) return;
@@ -1672,8 +1673,16 @@
                 document.getElementById('bot-reply-widget').classList.add('show');
             }
 
-            function addHistory(type, text) {
-                chatHistory.push({ type, time: new Date(), text });
+            function addHistory(type, text, id, timestamp) {
+                if (id && historyMessageIds.has(id)) return false;
+                if (id) historyMessageIds.add(id);
+                chatHistory.push({
+                    type,
+                    time: timestamp ? new Date(Number(timestamp)) : new Date(),
+                    text,
+                    id: id || ''
+                });
+                return true;
             }
 
             let lastInterruptTime = 0;
@@ -1754,7 +1763,7 @@
                             const { query, device_id } = msg.data;
                             if (selectedDevice && selectedDevice.did !== device_id) return;
                             if (query) {
-                                addHistory('remote', query);
+                                addHistory('remote', query, msg.data.id, msg.data.timestamp);
                                 showBotReply(query);
                                 interruptXiaoAi();
                             }
@@ -1801,6 +1810,35 @@
             let virtualCurrentIndex = 0;
             const CLONE_SETS = 7;
             let selectedDevice = null;
+
+            // 从 Caller 服务端补收消息：即使 PWA 关闭期间 Miot 收到消息，
+            // 页面重新打开后也会从 NAS 持久化记录中恢复，不依赖 Miot WebSocket 快照。
+            let intercomSyncBusy = false;
+            async function syncIntercomMessages() {
+                if (intercomSyncBusy) return;
+                intercomSyncBusy = true;
+                try {
+                    let path = '/api/v1/jsplugin/remote-caller/messages?limit=200';
+                    if (selectedDevice && selectedDevice.did) {
+                        path += '&device_id=' + encodeURIComponent(selectedDevice.did);
+                    }
+                    const result = await absoluteFetch(path, 'GET');
+                    const messages = result && Array.isArray(result.data) ? result.data : [];
+                    let newest = null;
+                    for (const item of messages) {
+                        if (item && item.text && addHistory('remote', item.text, item.id, item.timestamp)) {
+                            if (!newest || Number(item.timestamp) > Number(newest.timestamp)) newest = item;
+                        }
+                    }
+                    if (newest) showBotReply(newest.text);
+                } catch (error) {
+                    // 页面尚未获得有效 token 或网络暂不可用时，下次轮询继续补收。
+                } finally {
+                    intercomSyncBusy = false;
+                }
+            }
+            setTimeout(syncIntercomMessages, 800);
+            setInterval(syncIntercomMessages, 5000);
             let scrollTimeout = null;
             let isProgrammaticScroll = false;
 
