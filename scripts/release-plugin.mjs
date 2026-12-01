@@ -223,10 +223,10 @@ while (true) {
 
   const pending = capture('git', ['log', '--first-parent', '--reverse',
     '--format=%H%x09%an%x09%s', `${base}..origin/main`])
-    .split('\\n').filter(Boolean).map(line => line.split('\\t'))
+    .split('\n').filter(Boolean).map(line => line.split('\t'))
     .filter(([source, author, subject]) => !isVersionCommit(author, subject) &&
       hasPackageChanges(capture('git', ['diff', '--name-only', '--no-renames',
-        `${source}^1`, source]).split('\\n').filter(Boolean)));
+        `${source}^1`, source]).split('\n').filter(Boolean)));
 
   // Upstream commits have already been handled by the upstream queue above.
   const forkPending = pending.filter(([source]) => {
