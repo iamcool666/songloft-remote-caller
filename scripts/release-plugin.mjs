@@ -212,4 +212,46 @@ while (true) {
   }
 }
 
+// Fork-only commits (for example, merged feature PRs) are not part of upstream/main.
+// Publish those commits too, otherwise a successful workflow can finish without a new
+// plugin release and Songloft's remote updater has nothing to install.
+while (true) {
+  run('git', ['fetch', 'origin', 'main']);
+  mainPlugin = JSON.parse(capture('git', ['show', 'origin/main:plugin.json']));
+  const base = mainPlugin.releaseSource || capture('git', ['rev-parse', `v${mainPlugin.version}^{commit}`]);
+  if (!/^[a-f0-9]{40}$/.test(base)) throw new Error('Invalid fork release source');
+
+  const pending = capture('git', ['log', '--first-parent', '--reverse',
+    '--format=%H%x09%an%x09%s', `${base}..origin/main`])
+    .split('\\n').filter(Boolean).map(line => line.split('\\t'))
+    .filter(([source, author, subject]) => !isVersionCommit(author, subject) &&
+      hasPackageChanges(capture('git', ['diff', '--name-only', '--no-renames',
+        `${source}^1`, source]).split('\\n').filter(Boolean)));
+
+  // Upstream commits have already been handled by the upstream queue above.
+  const forkPending = pending.filter(([source]) => {
+    try { run('git', ['merge-base', '--is-ancestor', source, 'upstream/main']); return false; }
+    catch { return true; }
+  });
+  if (!forkPending.length) break;
+
+  const [source] = forkPending[0];
+  const existing = listReleases().find(item =>
+    !item.draft && !item.prerelease && releaseSource(item.body) === source);
+  if (existing) {
+    const existingPlugin = JSON.parse(capture('git', ['show', `${existing.tag_name}:plugin.json`]));
+    markPublished(source, existingPlugin.version, existingPlugin);
+    continue;
+  }
+
+  const version = nextVersion(mainPlugin.version);
+  const snapshot = join(tmpdir(), `remote-caller-fork-${source}`);
+  run('git', ['worktree', 'add', '--detach', snapshot, source]);
+  try {
+    publish(source, version, snapshot);
+  } finally {
+    run('git', ['worktree', 'remove', '--force', snapshot]);
+  }
+}
+
 console.log('Remote Caller release queue is up to date.');
