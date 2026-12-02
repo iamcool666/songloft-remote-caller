@@ -2623,11 +2623,19 @@
                 pushTrace.style.cssText = 'margin-top:10px;padding:10px;border-radius:10px;background:#303641;color:#e8edf5;font-size:12px;white-space:pre-wrap;';
                 pushTrace.textContent = '正在读取 Service Worker 推送记录…';
                 content.appendChild(pushTrace);
-                (async () => {
+                const pushTracePromise = (async () => {
                     try {
-                        const registration = await navigator.serviceWorker.ready;
-                        const worker = registration.active;
-                        if (!worker) throw new Error('没有活动的 Service Worker');
+                        if (!('serviceWorker' in navigator)) throw new Error('当前浏览器不支持 Service Worker');
+                        // Do not await navigator.serviceWorker.ready: it can remain pending
+                        // indefinitely when the page is not controlled by this scope.
+                        const registration = await Promise.race([
+                            navigator.serviceWorker.getRegistration('static/'),
+                            new Promise((_, reject) => setTimeout(() => reject(new Error('查找 Service Worker 注册超时')), 3000))
+                        ]);
+                        if (!registration) throw new Error('没有找到 static/ 作用域的 Service Worker 注册');
+                        const worker = registration.active || registration.waiting || registration.installing;
+                        if (!worker) throw new Error('注册存在，但没有 active/waiting/installing Worker');
+                        const workerInfo = 'Worker state=' + worker.state + '; scope=' + registration.scope;
                         const channel = new MessageChannel();
                         const response = await new Promise((resolve, reject) => {
                             let settled = false;
@@ -2638,22 +2646,23 @@
                                 channel.port1.close();
                                 callback(value);
                             };
-                            const timer = setTimeout(() => finish(reject, new Error('Service Worker 未响应诊断读取请求（5 秒超时）；可能仍在运行旧版脚本，或消息处理器未激活')), 5000);
+                            const timer = setTimeout(() => finish(reject, new Error('Service Worker 未响应诊断读取请求（5 秒超时）。' + workerInfo)), 5000);
                             channel.port1.onmessage = event => finish(resolve, event.data);
-                            channel.port1.onmessageerror = () => finish(reject, new Error('Service Worker 返回消息无法解析'));
+                            channel.port1.onmessageerror = () => finish(reject, new Error('Service Worker 返回消息无法解析；' + workerInfo));
                             try {
                                 worker.postMessage({ type: 'remote-caller-get-push-diagnostics' }, [channel.port2]);
                             } catch (error) {
-                                finish(reject, new Error('无法向 Service Worker 发送诊断请求：' + (error?.message || error)));
+                                finish(reject, new Error('无法向 Service Worker 发送诊断请求：' + (error?.message || error) + '；' + workerInfo));
                             }
                         });
                         if (!response?.success) throw new Error(response?.error || '读取失败');
                         pushTrace.textContent = response.records?.length
-                            ? 'Service Worker 推送记录（最新在前）：\\n' + response.records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n')
-                            : '尚无 Service Worker 推送记录。';
+                            ? 'Service Worker 推送记录（最新在前）：\\n' + response.records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n') + '\\n\\n' + workerInfo
+                            : '尚无 Service Worker 推送记录。\\n' + workerInfo;
                     } catch (error) {
                         pushTrace.textContent = '读取 Service Worker 记录失败：' + (error?.message || error);
                     }
+                    return pushTrace.textContent;
                 })();
                 const actions = document.createElement('div');
                 actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;';
@@ -2662,7 +2671,9 @@
                 copy.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
                 copy.addEventListener('click', async () => {
                     try {
-                        const fullDiagnosticText = [diagnosticText, 'Service Worker 推送记录：', pushTrace.textContent].join('\n\n');
+                        copy.textContent = '正在整理…';
+                        const traceText = await pushTracePromise;
+                        const fullDiagnosticText = [diagnosticText, 'Service Worker 推送记录：', traceText].join('\n\n');
                         if (navigator.clipboard && window.isSecureContext) {
                             await navigator.clipboard.writeText(fullDiagnosticText);
                         } else {
