@@ -4,6 +4,21 @@ import { getVapidPublicKey, getPushSubscriptionCount, savePushSubscription, remo
 
 const router = createRouter();
 
+// Serve the existing worker script at the plugin entry root. The explicit
+// Service-Worker-Allowed header lets it control the installed PWA start URL,
+// not only the /static/ asset directory.
+router.get('/sw.js', async () => {
+    const script: any = await songloft.fs.readFile('static/sw.js', { encoding: 'utf8' });
+    return new Response(String(script), {
+        status: 200,
+        headers: {
+            'Content-Type': 'application/javascript; charset=utf-8',
+            'Service-Worker-Allowed': '/api/v1/jsplugin/remote-caller/',
+            'Cache-Control': 'no-cache'
+        }
+    });
+});
+
 
 const INTERCOM_MESSAGES_KEY = 'intercom_messages_v1';
 const INTERCOM_STATUS_KEY = 'intercom_status_v1';
