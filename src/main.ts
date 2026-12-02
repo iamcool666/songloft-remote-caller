@@ -42,8 +42,8 @@ async function appendIntercomMessage(payload: any): Promise<void> {
             device_name: String(payload.device_name || ''),
             text,
         });
-        // 保留最近 2000 条；服务端存储是消息事实来源，页面关闭不会影响接收。
-        await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-2000));
+        // 自动清理旧记录，服务端仅保留最近 20 条对讲消息。
+        await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-20));
         // Push is best-effort; the durable message record remains authoritative.
         await sendPushNotification({
             title: payload.device_name ? '小爱音箱 · ' + String(payload.device_name) : '小爱音箱消息',
@@ -141,7 +141,7 @@ router.get('/messages', async (req: HTTPRequest) => {
     try {
         await intercomWriteChain;
         const query = parseQuery(req.query);
-        const limit = Math.max(1, Math.min(500, Number(query.limit) || 200));
+        const limit = Math.max(1, Math.min(20, Number(query.limit) || 20));
         const since = Math.max(0, Number(query.since) || 0);
         const deviceId = String(query.device_id || '');
         const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
