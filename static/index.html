@@ -2591,9 +2591,13 @@
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.addEventListener('message', event => {
                     if (event.data?.type === 'remote-caller-push-received') {
-                        console.info('[push] Service Worker received a push event');
+                        console.info('[push] showNotification completed; notification count:', event.data.visibleCount);
+                        window.__remoteCallerLastPushResult = '通知显示 API 已成功执行；通知数：' + (event.data.visibleCount ?? '无法读取');
+                    } else if (event.data?.type === 'remote-caller-push-diagnostic') {
+                        window.__remoteCallerLastPushResult = event.data.record?.stage + '：' + (event.data.record?.detail || '');
                     } else if (event.data?.type === 'remote-caller-push-error') {
                         console.error('[push] System notification display failed:', event.data.message);
+                        window.__remoteCallerLastPushResult = '通知显示失败：' + (event.data.message || '未知错误');
                         announce('收到推送了，但系统通知显示失败：' + (event.data.message || '未知错误'));
                     }
                 });
@@ -2615,6 +2619,29 @@
                 const diagnosticText = [message, extra].filter(Boolean).join('\\n');
                 const content = document.createElement('div');
                 content.textContent = diagnosticText;
+                const pushTrace = document.createElement('div');
+                pushTrace.style.cssText = 'margin-top:10px;padding:10px;border-radius:10px;background:#303641;color:#e8edf5;font-size:12px;white-space:pre-wrap;';
+                pushTrace.textContent = '正在读取 Service Worker 推送记录…';
+                content.appendChild(pushTrace);
+                (async () => {
+                    try {
+                        const registration = await navigator.serviceWorker.ready;
+                        const worker = registration.active;
+                        if (!worker) throw new Error('没有活动的 Service Worker');
+                        const channel = new MessageChannel();
+                        const response = await new Promise((resolve, reject) => {
+                            const timer = setTimeout(() => reject(new Error('读取推送记录超时')), 5000);
+                            channel.port1.onmessage = event => { clearTimeout(timer); resolve(event.data); };
+                            worker.postMessage({ type: 'remote-caller-get-push-diagnostics' }, [channel.port2]);
+                        });
+                        if (!response?.success) throw new Error(response?.error || '读取失败');
+                        pushTrace.textContent = response.records?.length
+                            ? 'Service Worker 推送记录（最新在前）：\\n' + response.records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n')
+                            : '尚无 Service Worker 推送记录。';
+                    } catch (error) {
+                        pushTrace.textContent = '读取 Service Worker 记录失败：' + (error?.message || error);
+                    }
+                })();
                 const actions = document.createElement('div');
                 actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;';
                 const copy = document.createElement('button');
