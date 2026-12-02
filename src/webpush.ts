@@ -83,9 +83,23 @@ export async function removePushSubscription(endpoint: string): Promise<void> {
   const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
   await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, current.filter(item => item.endpoint !== endpoint));
 }
-export async function sendPushNotification(data: { title: string; body: string; tag: string; url: string }): Promise<void> {
+export type PushDeliveryResult = {
+  subscriptions: number;
+  accepted: number;
+  failed: number;
+  staleRemoved: number;
+  details: string[];
+};
+
+export async function getPushSubscriptionCount(): Promise<number> {
   const subscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
-  if (!subscriptions.length) return;
+  return subscriptions.length;
+}
+
+export async function sendPushNotification(data: { title: string; body: string; tag: string; url: string }): Promise<PushDeliveryResult> {
+  const subscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [] };
+  if (!subscriptions.length) return result;
   const vapid = await getVapidKeys();
   const payload = utf8(JSON.stringify(data));
   const stale: string[] = [];
@@ -103,9 +117,26 @@ export async function sendPushNotification(data: { title: string; body: string; 
         },
         body
       });
-      if (response.status === 404 || response.status === 410) stale.push(subscription.endpoint);
-      else if (!response.ok) songloft.log.warn('[push] provider returned HTTP ' + response.status);
-    } catch (error) { songloft.log.warn('[push] delivery failed: ' + String(error)); }
+      if (response.ok) {
+        result.accepted++;
+        result.details.push('HTTP ' + response.status);
+      } else {
+        const responseText = (await response.text()).slice(0, 240);
+        result.failed++;
+        result.details.push('HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
+        songloft.log.warn('[push] provider returned HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
+        if (response.status === 404 || response.status === 410) stale.push(subscription.endpoint);
+      }
+    } catch (error) {
+      result.failed++;
+      const message = String(error);
+      result.details.push(message.slice(0, 240));
+      songloft.log.warn('[push] delivery failed: ' + message);
+    }
   }
-  if (stale.length) await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, subscriptions.filter(item => !stale.includes(item.endpoint)));
+  if (stale.length) {
+    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, subscriptions.filter(item => !stale.includes(item.endpoint)));
+    result.staleRemoved = stale.length;
+  }
+  return result;
 }
