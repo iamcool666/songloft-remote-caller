@@ -2625,42 +2625,39 @@
                 content.appendChild(pushTrace);
                 const pushTracePromise = (async () => {
                     try {
-                        if (!('serviceWorker' in navigator)) throw new Error('当前浏览器不支持 Service Worker');
-                        // Do not await navigator.serviceWorker.ready: it can remain pending
-                        // indefinitely when the page is not controlled by this scope.
-                        const registration = await Promise.race([
-                            navigator.serviceWorker.getRegistration('static/'),
-                            new Promise((_, reject) => setTimeout(() => reject(new Error('查找 Service Worker 注册超时')), 3000))
-                        ]);
-                        if (!registration) throw new Error('没有找到 static/ 作用域的 Service Worker 注册');
-                        const worker = registration.active || registration.waiting || registration.installing;
-                        if (!worker) throw new Error('注册存在，但没有 active/waiting/installing Worker');
-                        const workerInfo = 'Worker state=' + worker.state + '; scope=' + registration.scope;
-                        const channel = new MessageChannel();
-                        const response = await new Promise((resolve, reject) => {
-                            let settled = false;
-                            const finish = (callback, value) => {
-                                if (settled) return;
-                                settled = true;
-                                clearTimeout(timer);
-                                channel.port1.close();
-                                callback(value);
-                            };
-                            const timer = setTimeout(() => finish(reject, new Error('Service Worker 未响应诊断读取请求（5 秒超时）。' + workerInfo)), 5000);
-                            channel.port1.onmessage = event => finish(resolve, event.data);
-                            channel.port1.onmessageerror = () => finish(reject, new Error('Service Worker 返回消息无法解析；' + workerInfo));
-                            try {
-                                worker.postMessage({ type: 'remote-caller-get-push-diagnostics' }, [channel.port2]);
-                            } catch (error) {
-                                finish(reject, new Error('无法向 Service Worker 发送诊断请求：' + (error?.message || error) + '；' + workerInfo));
-                            }
+                        // Read the same-origin IndexedDB directly from the page.
+                        // This avoids depending on a potentially unreliable SW MessageChannel.
+                        const db = await new Promise((resolve, reject) => {
+                            const request = indexedDB.open('remote-caller-push-diagnostics', 1);
+                            request.onsuccess = () => resolve(request.result);
+                            request.onerror = () => reject(request.error || new Error('IndexedDB 打开失败'));
+                            request.onblocked = () => reject(new Error('IndexedDB 打开被阻塞'));
                         });
-                        if (!response?.success) throw new Error(response?.error || '读取失败');
-                        pushTrace.textContent = response.records?.length
-                            ? 'Service Worker 推送记录（最新在前）：\\n' + response.records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n') + '\\n\\n' + workerInfo
-                            : '尚无 Service Worker 推送记录。\\n' + workerInfo;
+                        let records;
+                        try {
+                            if (!db.objectStoreNames.contains('events')) {
+                                records = [];
+                            } else {
+                                records = await new Promise((resolve, reject) => {
+                                    const tx = db.transaction('events', 'readonly');
+                                    const request = tx.objectStore('events').getAll();
+                                    request.onsuccess = () => resolve((request.result || []).slice(-30).reverse());
+                                    request.onerror = () => reject(request.error || new Error('读取推送记录失败'));
+                                });
+                            }
+                        } finally {
+                            db.close();
+                        }
+                        const registration = await navigator.serviceWorker.getRegistration('static/').catch(() => null);
+                        const worker = registration?.active || registration?.waiting || registration?.installing;
+                        const workerInfo = 'SW=' + (worker?.state || '未找到') +
+                            '; controlled=' + Boolean(navigator.serviceWorker.controller) +
+                            '; scope=' + (registration?.scope || '无注册');
+                        pushTrace.textContent = records.length
+                            ? 'Service Worker 推送记录（最新在前）：\\n' + records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n') + '\\n\\n' + workerInfo
+                            : '本机 IndexedDB 中没有收到过 Push 事件的记录。\\n' + workerInfo;
                     } catch (error) {
-                        pushTrace.textContent = '读取 Service Worker 记录失败：' + (error?.message || error);
+                        pushTrace.textContent = '直接读取推送记录失败：' + (error?.message || error);
                     }
                     return pushTrace.textContent;
                 })();
