@@ -2794,11 +2794,13 @@
                         showNotificationStatus('订阅没有保存成功，请重新开启通知', JSON.stringify(status));
                         return;
                     }
-                    const test = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/test', 'POST', {});
+                    const test = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/test', 'POST', { endpoint: subscription.endpoint });
                     if (!test || !test.success) {
                         showNotificationStatus('订阅已保存，但测试推送失败：' + (test?.error || '未知错误'), JSON.stringify(test, null, 2));
                     } else if (test.accepted > 0) {
-                        showNotificationStatus('订阅已保存，推送服务已接受测试通知。请查看 iPhone 系统通知；若仍未出现，问题在推送送达或系统展示环节。', JSON.stringify(test, null, 2));
+                        showNotificationStatus(test.targeted
+                            ? '已向当前 iPhone 的订阅单独发送测试推送。请查看系统通知，并核对设备识别码与 HTTP 状态。'
+                            : '推送服务已接受测试通知，请查看系统通知。', JSON.stringify(test, null, 2));
                     } else if (test.subscriptions === 0) {
                         showNotificationStatus('测试失败：服务器没有保存任何推送订阅', JSON.stringify(test, null, 2));
                     } else {
