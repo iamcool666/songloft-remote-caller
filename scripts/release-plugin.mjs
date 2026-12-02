@@ -121,6 +121,11 @@ function markPublished(source, version, publishedPlugin) {
     writeJSON(join(root, 'manifest.json'), updateManifest);
 
     run('git', ['add', 'plugin.json', 'package.json', 'manifest.json'], root);
+    const stagedFiles = capture('git', ['diff', '--cached', '--name-only'], root);
+    if (!stagedFiles) {
+      console.log(`[release] Main already records v${version}; no metadata commit needed.`);
+      return;
+    }
     run('git', ['commit', '-m', `chore(release): bump to v${version}\n\nSource commit: ${source}`], root);
     try {
       run('git', ['push', 'origin', 'HEAD:main'], root);
