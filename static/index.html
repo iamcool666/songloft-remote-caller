@@ -2588,6 +2588,17 @@
                 }
             })();
 
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.addEventListener('message', event => {
+                    if (event.data?.type === 'remote-caller-push-received') {
+                        console.info('[push] Service Worker received a push event');
+                    } else if (event.data?.type === 'remote-caller-push-error') {
+                        console.error('[push] System notification display failed:', event.data.message);
+                        announce('收到推送了，但系统通知显示失败：' + (event.data.message || '未知错误'));
+                    }
+                });
+            }
+
             async function enableIntercomNotifications() {
                 if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
                     announce('当前浏览器不支持后台消息通知');
