@@ -78,23 +78,28 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const userPublic = unb64url(subscription.keys.p256dh);
   const authSecret = unb64url(subscription.keys.auth);
   if (userPublic.length !== 65 || authSecret.length !== 16) throw new Error('invalid subscription key material');
-  const keys = await getVapidKeys();
-  const serverPrivate = unb64url(keys.privateKey);
-  const serverPublic = unb64url(keys.publicKey);
-  // RFC 8291 uses the 32-byte ECDH x-coordinate as the shared secret.
-  // Compressed SEC1 output is 33 bytes (02/03 || X); strip the prefix.
-  const sharedSecret = p256.getSharedSecret(serverPrivate, userPublic, true).slice(1);
+  // RFC 8291 requires a fresh application-server ECDH key pair for every
+  // message. VAPID keys authenticate the HTTP request; they are not the
+  // per-message ECDH key pair.
+  let senderPrivate: Uint8Array;
+  do {
+    const hex = crypto.randomBytes(32).toString('hex');
+    senderPrivate = Uint8Array.from(hex.match(/.{2}/g) || [], x => parseInt(x, 16));
+  } while (!p256.utils.isValidPrivateKey(senderPrivate));
+  const senderPublic = p256.getPublicKey(senderPrivate, false);
+  // ECDH returns the compressed point (02/03 || X); RFC 8291 uses X only.
+  const sharedSecret = p256.getSharedSecret(senderPrivate, userPublic, true).slice(1);
   if (sharedSecret.length !== 32) {
     throw new Error('unexpected ECDH shared secret length: ' + sharedSecret.length);
   }
-  const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info\0'), userPublic, serverPublic), 32);
+  const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info\0'), userPublic, senderPublic), 32);
   const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
   const prk = hmac(sha256, salt, ikm);
   const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16);
   const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12);
   const ciphertext = gcm(cek, nonce).encrypt(concat(payload, new Uint8Array([2])));
-  return concat(salt, uint32be(4096), new Uint8Array([serverPublic.length]), serverPublic, ciphertext);
+  return concat(salt, uint32be(4096), new Uint8Array([senderPublic.length]), senderPublic, ciphertext);
 }
 
 export async function savePushSubscription(subscription: PushSubscription): Promise<void> {
