@@ -83,6 +83,95 @@ function randomPrivateKey(): Uint8Array {
   return privateKey;
 }
 
+function runRfc8291AppendixATest(): Record<string, unknown> {
+  let stage = 'RFC 8291 测试向量初始化';
+  try {
+    // Public interoperability test vector from RFC 8291 Appendix A.
+    const senderPrivate = unb64url('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw');
+    const receiverPrivate = unb64url('q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94');
+    const authSecret = unb64url('BTBZMqHH6r4Tts7J_aSIgg');
+    const salt = unb64url('DGv6ra1nlYgDCS1FRnbzlw');
+    const expectedSenderPublic = unb64url(
+      'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIg' +
+      'Dll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
+    );
+    const expectedReceiverPublic = unb64url(
+      'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcx' +
+      'aOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4'
+    );
+    const expected = (label: string, actual: Uint8Array, encoded: string) => {
+      if (b64url(actual) !== encoded) throw new Error(label + ' 与 RFC 8291 附录 A 不一致');
+    };
+
+    stage = '发送端和接收端公钥';
+    const senderPublic = Uint8Array.from(p256.getPublicKey(senderPrivate, false));
+    const receiverPublic = Uint8Array.from(p256.getPublicKey(receiverPrivate, false));
+    expected('发送端公钥', senderPublic, b64url(expectedSenderPublic));
+    expected('接收端公钥', receiverPublic, b64url(expectedReceiverPublic));
+
+    stage = 'ECDH 共享密钥';
+    const sharedSecret = Uint8Array.from(
+      p256.getSharedSecret(senderPrivate, receiverPublic, true)
+    ).slice(1);
+    expected('ECDH 共享密钥', sharedSecret, 'kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs');
+
+    stage = '认证密钥混合与 IKM';
+    const prkKey = Uint8Array.from(hmac(sha256, authSecret, sharedSecret));
+    expected('PRK_key', prkKey, 'Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k');
+    const keyInfo = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
+    const ikm = Uint8Array.from(expand(sha256, prkKey, keyInfo, 32));
+    expected('IKM', ikm, 'S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg');
+
+    stage = '内容加密密钥和 Nonce';
+    const prk = Uint8Array.from(hmac(sha256, salt, ikm));
+    expected('PRK', prk, '09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc');
+    const cek = Uint8Array.from(expand(
+      sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16
+    ));
+    expected('CEK', cek, 'oIhVW04MRdy2XN9CiKLxTg');
+    const nonce = Uint8Array.from(expand(
+      sha256, prk, utf8('Content-Encoding: nonce\0'), 12
+    ));
+    expected('Nonce', nonce, '4h_95klXJ5E_qnoN');
+
+    stage = 'AES-128-GCM 密文与最终报文';
+    const plaintext = utf8('When I grow up, I want to be a watermelon');
+    const ciphertext = Uint8Array.from(
+      gcm(cek, nonce).encrypt(concat(plaintext, new Uint8Array([2])))
+    );
+    expected(
+      'AES-GCM 密文',
+      ciphertext,
+      '8pfeW0KbunFT06SuDKoJH9Ql87S1QUrd' +
+      'irN6GcG7sFz1y1sqLgVi1VhjVkHsUoEs' +
+      'bI_0LpXMuGvnzQ'
+    );
+    const header = concat(salt, uint32be(4096), new Uint8Array([senderPublic.length]), senderPublic);
+    const body = concat(header, ciphertext);
+    expected(
+      '完整 aes128gcm 报文',
+      body,
+      'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml' +
+      'mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8' +
+      '8pfeW0KbunFT06SuDKoJH9Ql87S1QUrd' +
+      'irN6GcG7sFz1y1sqLgVi1VhjVkHsUoEs' +
+      'bI_0LpXMuGvnzQ'
+    );
+
+    return {
+      passed: true,
+      standard: 'RFC 8291 Appendix A',
+      ecdh: true,
+      hkdf: true,
+      aes128gcm: true,
+      finalRecordBytes: body.length
+    };
+  } catch (error) {
+    throw new Error('RFC 8291 标准向量验证失败 [' + stage + ']: ' +
+      String((error as any)?.message || error));
+  }
+}
+
 async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
   let stage = '初始化随机密钥';
   try {
@@ -116,8 +205,10 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
         decrypted[decrypted.length - 1] !== 2) {
       throw new Error('AES-128-GCM round-trip self-test failed');
     }
+    const rfc8291 = runRfc8291AppendixATest();
     return {
       passed: true,
+      rfc8291AppendixATest: rfc8291,
       ecdh: 'passed',
       sharedSecretBytes: senderSecret.length,
       ecdhSidesMatch: true,
