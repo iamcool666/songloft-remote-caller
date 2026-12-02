@@ -95,12 +95,12 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
     throw new Error('ECDH self-test failed');
   }
   const authSecret = crypto.randomBytes(16);
-  const info = concat(utf8('WebPush: info\\0'), receiverPublic, senderPublic);
+  const info = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
   const ikm = hkdf(sha256, senderSecret, authSecret, info, 32);
   const salt = crypto.randomBytes(16);
   const prk = hmac(sha256, salt, ikm);
-  const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\\0'), 16);
-  const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\\0'), 12);
+  const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12);
   const sample = utf8('remote-caller-webpush-crypto-self-test');
   const encrypted = gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2])));
   const decrypted = gcm(cek, nonce).decrypt(encrypted);
