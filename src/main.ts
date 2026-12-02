@@ -117,15 +117,21 @@ router.get('/push/status', async () => {
     }
 });
 
-router.post('/push/test', async () => {
+router.post('/push/test', async (req: HTTPRequest) => {
     try {
+        let targetEndpoint = '';
+        const bodyText = getReqBodyText(req.body);
+        if (bodyText) {
+            const payload = JSON.parse(bodyText);
+            targetEndpoint = String(payload.endpoint || '');
+        }
         const result = await sendPushNotification({
             title: '远程呼唤通知测试',
             body: '如果你看到了这条系统通知，说明 iPhone 推送链路已打通。',
-            tag: 'remote-caller-push-test',
+            tag: 'remote-caller-push-test-' + Date.now(),
             url: '/api/v1/jsplugin/remote-caller/'
-        });
-        return jsonResponse({ success: true, ...result });
+        }, targetEndpoint || undefined);
+        return jsonResponse({ success: true, targeted: !!targetEndpoint, ...result });
     } catch (e: any) {
         return jsonResponse({ success: false, error: e.message || String(e) }, 500);
     }
