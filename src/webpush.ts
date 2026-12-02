@@ -84,41 +84,51 @@ function randomPrivateKey(): Uint8Array {
 }
 
 async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
-  const senderPrivate = randomPrivateKey();
-  const receiverPrivate = randomPrivateKey();
-  const senderPublic = p256.getPublicKey(senderPrivate, false);
-  const receiverPublic = p256.getPublicKey(receiverPrivate, false);
-  const senderSecret = p256.getSharedSecret(senderPrivate, receiverPublic, true).slice(1);
-  const receiverSecret = p256.getSharedSecret(receiverPrivate, senderPublic, true).slice(1);
-  if (senderSecret.length !== 32 || receiverSecret.length !== 32 ||
-      !senderSecret.every((byte, index) => byte === receiverSecret[index])) {
-    throw new Error('ECDH self-test failed');
+  let stage = '初始化随机密钥';
+  try {
+    const senderPrivate = randomPrivateKey();
+    const receiverPrivate = randomPrivateKey();
+    stage = 'ECDH 公钥生成';
+    const senderPublic = Uint8Array.from(p256.getPublicKey(senderPrivate, false));
+    const receiverPublic = Uint8Array.from(p256.getPublicKey(receiverPrivate, false));
+    stage = 'ECDH 共享密钥计算';
+    const senderSecret = Uint8Array.from(p256.getSharedSecret(senderPrivate, receiverPublic, true)).slice(1);
+    const receiverSecret = Uint8Array.from(p256.getSharedSecret(receiverPrivate, senderPublic, true)).slice(1);
+    if (senderSecret.length !== 32 || receiverSecret.length !== 32 ||
+        !senderSecret.every((byte, index) => byte === receiverSecret[index])) {
+      throw new Error('ECDH self-test failed');
+    }
+    stage = 'HKDF 密钥派生';
+    const authSecret = Uint8Array.from(crypto.randomBytes(16));
+    const info = concat(utf8('WebPush: info\\0'), receiverPublic, senderPublic);
+    const ikm = Uint8Array.from(hkdf(sha256, senderSecret, authSecret, info, 32));
+    stage = 'AES-GCM 密钥扩展';
+    const salt = Uint8Array.from(crypto.randomBytes(16));
+    const prk = Uint8Array.from(hmac(sha256, salt, ikm));
+    const cek = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: aes128gcm\\0'), 16));
+    const nonce = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: nonce\\0'), 12));
+    stage = 'AES-128-GCM 加解密';
+    const sample = utf8('remote-caller-webpush-crypto-self-test');
+    const encrypted = Uint8Array.from(gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2]))));
+    const decrypted = Uint8Array.from(gcm(cek, nonce).decrypt(encrypted));
+    if (decrypted.length !== sample.length + 1 ||
+        !sample.every((byte, index) => byte === decrypted[index]) ||
+        decrypted[decrypted.length - 1] !== 2) {
+      throw new Error('AES-128-GCM round-trip self-test failed');
+    }
+    return {
+      passed: true,
+      ecdh: 'passed',
+      sharedSecretBytes: senderSecret.length,
+      ecdhSidesMatch: true,
+      hkdfOutputBytes: ikm.length,
+      aesKeyBytes: cek.length,
+      nonceBytes: nonce.length,
+      aes128gcmRoundTrip: true
+    };
+  } catch (error) {
+    throw new Error('加密自检失败 [' + stage + ']: ' + String((error as any)?.message || error));
   }
-  const authSecret = crypto.randomBytes(16);
-  const info = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
-  const ikm = hkdf(sha256, senderSecret, authSecret, info, 32);
-  const salt = crypto.randomBytes(16);
-  const prk = hmac(sha256, salt, ikm);
-  const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12);
-  const sample = utf8('remote-caller-webpush-crypto-self-test');
-  const encrypted = gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2])));
-  const decrypted = gcm(cek, nonce).decrypt(encrypted);
-  if (decrypted.length !== sample.length + 1 ||
-      !sample.every((byte, index) => byte === decrypted[index]) ||
-      decrypted[decrypted.length - 1] !== 2) {
-    throw new Error('AES-128-GCM round-trip self-test failed');
-  }
-  return {
-    passed: true,
-    ecdh: 'passed',
-    sharedSecretBytes: senderSecret.length,
-    ecdhSidesMatch: true,
-    hkdfOutputBytes: ikm.length,
-    aesKeyBytes: cek.length,
-    nonceBytes: nonce.length,
-    aes128gcmRoundTrip: true
-  };
 }
 
 async function encryptPayload(subscription: PushSubscription, payload: Uint8Array): Promise<Uint8Array> {
