@@ -45,13 +45,26 @@ async function getVapidKeys(): Promise<{ publicKey: string; privateKey: string }
 
 export async function getVapidPublicKey(): Promise<string> { return (await getVapidKeys()).publicKey; }
 
+// Apple recommends not refreshing a Web Push VAPID JWT more than once per hour.
+// Cache separately for each push-service audience and VAPID public key.
+const vapidAuthorizationCache = new Map<string, { authorization: string; createdAt: number }>();
+const VAPID_JWT_CACHE_MS = 60 * 60 * 1000;
+
 async function vapidAuthorization(endpoint: string, keys: { publicKey: string; privateKey: string }): Promise<string> {
   const audience = new URL(endpoint).origin;
+  const cacheKey = audience + '|' + keys.publicKey;
+  const now = Date.now();
+  const cached = vapidAuthorizationCache.get(cacheKey);
+  if (cached && now - cached.createdAt < VAPID_JWT_CACHE_MS) {
+    return cached.authorization;
+  }
+
   // RFC 8292 application-server contact URI. Use the public project URL,
-  // not a placeholder localhost address.
+  // not a placeholder localhost address. The 12-hour expiry is within
+  // the maximum VAPID token lifetime.
   const unsigned = jsonPart({ typ: 'JWT', alg: 'ES256' }) + '.' + jsonPart({
     aud: audience,
-    exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60,
+    exp: Math.floor(now / 1000) + 12 * 60 * 60,
     sub: 'https://github.com/iamcool666/songloft-remote-caller'
   });
 
@@ -71,7 +84,9 @@ async function vapidAuthorization(endpoint: string, keys: { publicKey: string; p
   if (signature.length !== 64 || !p256.verify(signature, digest, publicKey, { prehash: false, lowS: false })) {
     throw new Error('VAPID JWT signature self-check failed');
   }
-  return 'vapid t=' + unsigned + '.' + b64url(signature) + ', k=' + keys.publicKey;
+  const authorization = 'vapid t=' + unsigned + '.' + b64url(signature) + ', k=' + keys.publicKey;
+  vapidAuthorizationCache.set(cacheKey, { authorization, createdAt: now });
+  return authorization;
 }
 
 function randomPrivateKey(): Uint8Array {
