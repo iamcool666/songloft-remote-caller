@@ -2559,7 +2559,10 @@
                     const config = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/config', 'GET');
                     if (!config || !config.publicKey) throw new Error('推送服务尚未就绪');
 
-                    const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+                    const registration = await navigator.serviceWorker.register(
+                        '/api/v1/jsplugin/remote-caller/sw.js?v=0.9.34',
+                        { scope: '/api/v1/jsplugin/remote-caller/' }
+                    );
                     const worker = registration.installing || registration.waiting || registration.active;
                     if (!worker) throw new Error('Service Worker 未创建');
                     if (worker.state !== 'activated') {
@@ -2648,7 +2651,7 @@
                         } finally {
                             db.close();
                         }
-                        const registration = await navigator.serviceWorker.getRegistration('./').catch(() => null);
+                        const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/').catch(() => null);
                         const worker = registration?.active || registration?.waiting || registration?.installing;
                         const subscription = registration?.pushManager ? await registration.pushManager.getSubscription().catch(() => null) : null;
                         const workerInfo = 'SW=' + (worker?.state || '未找到') +
@@ -2750,6 +2753,17 @@
                     });
                     const subscription = await subscriptionPromise;
                     await absoluteFetch('/api/v1/jsplugin/remote-caller/push/subscribe', 'POST', subscription.toJSON());
+
+                    // Root-scope subscription is now safely saved. Remove only the obsolete
+                    // static/ worker registration so iOS cannot keep reporting the old scope.
+                    const registrations = await navigator.serviceWorker.getRegistrations();
+                    const legacyScope = '/api/v1/jsplugin/remote-caller/static/';
+                    for (const oldRegistration of registrations) {
+                        if (oldRegistration.scope.endsWith(legacyScope)) {
+                            await oldRegistration.unregister();
+                        }
+                    }
+
                     const status = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/status', 'GET');
                     if (!status || !status.success || !status.subscriptionCount) {
                         showNotificationStatus('订阅没有保存成功，请重新开启通知', JSON.stringify(status));
