@@ -152,10 +152,8 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
       '完整 aes128gcm 报文',
       body,
       'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml' +
-      'mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8' +
-      '8pfeW0KbunFT06SuDKoJH9Ql87S1QUrd' +
-      'irN6GcG7sFz1y1sqLgVi1VhjVkHsUoEs' +
-      'bI_0LpXMuGvnzQ'
+      'mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT' +
+      'pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN'
     );
 
     return {
