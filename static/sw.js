@@ -73,36 +73,55 @@ self.addEventListener('message', event => {
 });
 
 self.addEventListener('push', event => {
+  // Parse synchronously, then request the user-visible notification before
+  // doing any IndexedDB or other asynchronous diagnostic work.
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (_) {
+    let fallbackBody = '收到一条新消息';
+    try { fallbackBody = event.data ? event.data.text() : fallbackBody; } catch (_) {}
+    data = { body: fallbackBody };
+  }
+
+  const title = data.title || '远程呼唤';
+  const options = {
+    body: data.body || '小爱音箱发来一条消息',
+    tag: data.tag || 'remote-caller',
+    renotify: true,
+    icon: 'icon.png',
+    badge: 'icon.png',
+    data: { url: data.url || '../' }
+  };
+
+  let notificationPromise;
+  try {
+    notificationPromise = self.registration.showNotification(title, options);
+  } catch (error) {
+    notificationPromise = Promise.reject(error);
+  }
+
   event.waitUntil((async () => {
-    await recordPushDiagnostic('收到 Push 事件', '浏览器已唤醒 Service Worker');
-    let data = {};
-    try {
-      data = event.data ? event.data.json() : {};
-    } catch (_) {
-      data = { body: event.data ? event.data.text() : '收到一条新消息' };
-    }
+    // Diagnostics are best-effort and must never delay or prevent notification display.
+    const diagnostic = (stage, detail = '') =>
+      recordPushDiagnostic(stage, detail).catch(error =>
+        console.error('[remote-caller] push diagnostic failed:', error)
+      );
 
-    const title = data.title || '远程呼唤';
-    const options = {
-      body: data.body || '小爱音箱发来一条消息',
-      tag: data.tag || 'remote-caller',
-      renotify: true,
-      icon: 'icon.png',
-      badge: 'icon.png',
-      data: { url: data.url || '../' }
-    };
+    await diagnostic('收到 Push 事件', '浏览器已唤醒 Service Worker');
+    await diagnostic('准备显示通知', '已立即调用 showNotification()');
 
     try {
-      await recordPushDiagnostic('准备显示通知', '调用 ServiceWorkerRegistration.showNotification()');
-      await self.registration.showNotification(title, options);
+      await notificationPromise;
       let visibleCount = null;
       try {
         const notifications = await self.registration.getNotifications({ tag: options.tag });
         visibleCount = notifications.length;
       } catch (error) {
-        await recordPushDiagnostic('通知列表检查失败', error?.message || error);
+        await diagnostic('通知列表检查失败', error?.message || error);
       }
-      await recordPushDiagnostic('showNotification 已成功', 'Promise 已完成；当前同 tag 通知数：' + (visibleCount === null ? '无法读取' : visibleCount));
+      await diagnostic('showNotification 已成功', 'Promise 已完成；当前同 tag 通知数：' +
+        (visibleCount === null ? '无法读取' : visibleCount));
       const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of windows) {
         client.postMessage({ type: 'remote-caller-push-received', visibleCount });
@@ -110,15 +129,18 @@ self.addEventListener('push', event => {
     } catch (error) {
       const message = String(error?.message || error);
       console.error('[remote-caller] showNotification failed:', error);
-      await recordPushDiagnostic('通知显示失败', message);
-      const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
-      for (const client of windows) {
-        client.postMessage({ type: 'remote-caller-push-error', message });
+      await diagnostic('通知显示失败', message);
+      try {
+        const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of windows) {
+          client.postMessage({ type: 'remote-caller-push-error', message });
+        }
+      } catch (clientError) {
+        console.error('[remote-caller] cannot notify clients about push failure:', clientError);
       }
     }
   })());
 });
-
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const target = new URL(event.notification.data?.url || '../', self.registration.scope).href;
