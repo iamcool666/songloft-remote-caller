@@ -2564,8 +2564,30 @@
                     }
                     const config = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/config', 'GET');
                     if (!config || !config.publicKey) throw new Error('推送服务尚未就绪');
+                    // 该 Service Worker 的 scope 是 /static/，不覆盖当前插件页面。
+                    // 因此不能等待 navigator.serviceWorker.ready（它只会等待控制当前页面的注册）。
+                    // 必须等待本次注册自己的 worker 进入 activated 状态。
                     const registration = await navigator.serviceWorker.register('static/sw.js', { scope: 'static/' });
-                    await navigator.serviceWorker.ready;
+                    const worker = registration.installing || registration.waiting || registration.active;
+                    if (!worker) throw new Error('Service Worker 未创建');
+                    if (worker.state !== 'activated') {
+                        await new Promise((resolve, reject) => {
+                            const timeout = setTimeout(() => reject(new Error('Service Worker 激活超时')), 15000);
+                            const onStateChange = () => {
+                                if (worker.state === 'activated') {
+                                    clearTimeout(timeout);
+                                    worker.removeEventListener('statechange', onStateChange);
+                                    resolve();
+                                } else if (worker.state === 'redundant') {
+                                    clearTimeout(timeout);
+                                    worker.removeEventListener('statechange', onStateChange);
+                                    reject(new Error('Service Worker 安装失败'));
+                                }
+                            };
+                            worker.addEventListener('statechange', onStateChange);
+                            onStateChange();
+                        });
+                    }
                     let subscription = await registration.pushManager.getSubscription();
                     if (!subscription) {
                         subscription = await registration.pushManager.subscribe({
