@@ -166,6 +166,8 @@ export type PushDeliveryResult = {
   failed: number;
   staleRemoved: number;
   details: string[];
+  cryptoSelfTest?: Record<string, unknown>;
+  deliveries: Array<Record<string, unknown>>;
 };
 
 export async function getPushSubscriptionCount(): Promise<number> {
@@ -188,6 +190,9 @@ export async function sendPushNotification(
     return result;
   }
   if (!subscriptions.length) return result;
+  // Run a real local cryptographic round-trip before attempting delivery.
+  // This validates the primitives and key derivation independently of APNs.
+  result.cryptoSelfTest = await runCryptoSelfTest();
   const vapid = await getVapidKeys();
   const payload = utf8(JSON.stringify(data));
   const stale: string[] = [];
@@ -195,6 +200,7 @@ export async function sendPushNotification(
     const endpointId = b64url(sha256(utf8(subscription.endpoint))).slice(0, 10);
     try {
       const body = await encryptPayload(subscription, payload);
+      const requestStartedAt = Date.now();
       const response = await fetch(subscription.endpoint, {
         method: 'POST',
         headers: {
@@ -206,11 +212,26 @@ export async function sendPushNotification(
         },
         body
       });
+      const responseTimeMs = Date.now() - requestStartedAt;
+      const delivery: Record<string, unknown> = {
+        device: endpointId,
+        status: response.status,
+        acceptedByProvider: response.ok,
+        responseTimeMs,
+        encryptedBodyBytes: body.byteLength,
+        contentEncoding: 'aes128gcm',
+        apnsId: response.headers.get('apns-id') || undefined,
+        date: response.headers.get('date') || undefined,
+        retryAfter: response.headers.get('retry-after') || undefined,
+        location: response.headers.get('location') || undefined
+      };
+      result.deliveries.push(delivery);
       if (response.ok) {
         result.accepted++;
-        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status);
+        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + '（服务商已接受，' + responseTimeMs + ' ms）');
       } else {
         const responseText = (await response.text()).slice(0, 240);
+        delivery.responseBody = responseText || undefined;
         result.failed++;
         result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + '（' + responseTimeMs + ' ms）' + (responseText ? ': ' + responseText : ''));
         songloft.log.warn('[push] provider returned HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
