@@ -47,10 +47,28 @@ export async function getVapidPublicKey(): Promise<string> { return (await getVa
 
 async function vapidAuthorization(endpoint: string, keys: { publicKey: string; privateKey: string }): Promise<string> {
   const audience = new URL(endpoint).origin;
+  // RFC 8292 only requires aud and exp. Do not send a placeholder mailto
+  // subject (localhost is not a useful application-server contact URI).
   const unsigned = jsonPart({ typ: 'JWT', alg: 'ES256' }) + '.' + jsonPart({
-    aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60, sub: 'mailto:remote-caller@localhost'
+    aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60
   });
-  const signature = p256.sign(sha256(utf8(unsigned)), unb64url(keys.privateKey)).toCompactRawBytes();
+
+  // @noble/curves 1.x signs a precomputed message hash by default.
+  // Keep the prehash behavior explicit so a future dependency upgrade cannot
+  // silently change the VAPID JWT signature semantics.
+  const digest = sha256(utf8(unsigned));
+  const privateKey = unb64url(keys.privateKey);
+  const publicKey = unb64url(keys.publicKey);
+  const derivedPublicKey = p256.getPublicKey(privateKey, false);
+  if (derivedPublicKey.length !== publicKey.length ||
+      !derivedPublicKey.every((byte, index) => byte === publicKey[index])) {
+    throw new Error('VAPID public/private key pair mismatch');
+  }
+
+  const signature = p256.sign(digest, privateKey, { prehash: false }).toCompactRawBytes();
+  if (signature.length !== 64 || !p256.verify(signature, digest, publicKey, { prehash: false, lowS: false })) {
+    throw new Error('VAPID JWT signature self-check failed');
+  }
   return 'vapid t=' + unsigned + '.' + b64url(signature) + ', k=' + keys.publicKey;
 }
 
