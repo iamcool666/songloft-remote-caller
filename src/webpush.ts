@@ -1,6 +1,6 @@
 import { p256 } from '@noble/curves/p256';
 import { gcm } from '@noble/ciphers/aes';
-import { hkdf, expand } from '@noble/hashes/hkdf';
+import { hkdf } from '@noble/hashes/hkdf';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 
@@ -26,6 +26,14 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 function utf8(s: string): Uint8Array { return new TextEncoder().encode(s); }
+// All Web Push HKDF-Expand outputs here are at most one SHA-256 block.
+// RFC 5869 T(1) = HMAC(PRK, info || 0x01); truncation gives the requested length.
+function hkdfExpandSha256(prk: Uint8Array, info: Uint8Array, length: number): Uint8Array {
+  if (!Number.isInteger(length) || length < 0 || length > 32) {
+    throw new Error('HKDF-SHA256 output length must be between 0 and 32 bytes');
+  }
+  return Uint8Array.from(hmac(sha256, prk, concat(info, new Uint8Array([1]))).slice(0, length));
+}
 function uint32be(n: number): Uint8Array { return new Uint8Array([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]); }
 function jsonPart(value: unknown): string { return b64url(utf8(JSON.stringify(value))); }
 
@@ -134,19 +142,15 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
     const prkKey = Uint8Array.from(hmac(sha256, authSecret, sharedSecret));
     expected('PRK_key', prkKey, 'Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k');
     const keyInfo = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
-    const ikm = Uint8Array.from(expand(sha256, prkKey, keyInfo, 32));
+    const ikm = hkdfExpandSha256(prkKey, keyInfo, 32);
     expected('IKM', ikm, 'S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg');
 
     stage = '内容加密密钥和 Nonce';
     const prk = Uint8Array.from(hmac(sha256, salt, ikm));
     expected('PRK', prk, '09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc');
-    const cek = Uint8Array.from(expand(
-      sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16
-    ));
+    const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
     expected('CEK', cek, 'oIhVW04MRdy2XN9CiKLxTg');
-    const nonce = Uint8Array.from(expand(
-      sha256, prk, utf8('Content-Encoding: nonce\0'), 12
-    ));
+    const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
     expected('Nonce', nonce, '4h_95klXJ5E_qnoN');
 
     stage = 'AES-128-GCM 密文与最终报文';
@@ -207,8 +211,8 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
     stage = 'AES-GCM 密钥扩展';
     const salt = Uint8Array.from(crypto.randomBytes(16));
     const prk = Uint8Array.from(hmac(sha256, salt, ikm));
-    const cek = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16));
-    const nonce = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12));
+    const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
+    const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
     stage = 'AES-128-GCM 加解密';
     const sample = utf8('remote-caller-webpush-crypto-self-test');
     const encrypted = Uint8Array.from(gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2]))));
@@ -257,8 +261,8 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
   const prk = hmac(sha256, salt, ikm);
-  const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12);
+  const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
   const ciphertext = gcm(cek, nonce).encrypt(concat(payload, new Uint8Array([2])));
   return concat(salt, uint32be(4096), new Uint8Array([senderPublic.length]), senderPublic, ciphertext);
 }
