@@ -1664,6 +1664,7 @@
             let fallbackTimer = null;
             let lastProcessedLog = "";
             let wsReconnectTimer = null;
+            const MAX_CHAT_HISTORY = 20;
             let chatHistory = [];
             const historyMessageIds = new Set();
 
@@ -1682,6 +1683,11 @@
                     text,
                     id: id || ''
                 });
+                // 自动清理最早的记录，并同步去重集合，避免集合无限增长。
+                while (chatHistory.length > MAX_CHAT_HISTORY) {
+                    const removed = chatHistory.shift();
+                    if (removed && removed.id) historyMessageIds.delete(removed.id);
+                }
                 return true;
             }
 
@@ -1818,7 +1824,7 @@
                 if (intercomSyncBusy) return;
                 intercomSyncBusy = true;
                 try {
-                    let path = '/api/v1/jsplugin/remote-caller/messages?limit=200';
+                    let path = '/api/v1/jsplugin/remote-caller/messages?limit=20';
                     if (selectedDevice && selectedDevice.did) {
                         path += '&device_id=' + encodeURIComponent(selectedDevice.did);
                     }
