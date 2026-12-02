@@ -153,9 +153,9 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
     stage = '内容加密密钥和 Nonce';
     const prk = Uint8Array.from(hmac(sha256, salt, ikm));
     expected('PRK', prk, '09_eUZGrsvxChDCGRCdkLiDXrReGOEVeSCdCcPBSJSc');
-    const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
+    const cek = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: aes128gcm'), new Uint8Array([0])), 16);
     expected('CEK', cek, 'oIhVW04MRdy2XN9CiKLxTg');
-    const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
+    const nonce = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: nonce'), new Uint8Array([0])), 12);
     expected('Nonce', nonce, '4h_95klXJ5E_qnoN');
 
     stage = 'AES-128-GCM 密文与最终报文';
@@ -216,8 +216,8 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
     stage = 'AES-GCM 密钥扩展';
     const salt = Uint8Array.from(crypto.randomBytes(16));
     const prk = Uint8Array.from(hmac(sha256, salt, ikm));
-    const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-    const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
+    const cek = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: aes128gcm'), new Uint8Array([0])), 16);
+    const nonce = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: nonce'), new Uint8Array([0])), 12);
     stage = 'AES-128-GCM 加解密';
     const sample = utf8('remote-caller-webpush-crypto-self-test');
     const encrypted = Uint8Array.from(gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2]))));
@@ -267,8 +267,8 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
   const prk = hmac(sha256, salt, ikm);
-  const cek = hkdfExpandSha256(prk, utf8('Content-Encoding: aes128gcm\0'), 16);
-  const nonce = hkdfExpandSha256(prk, utf8('Content-Encoding: nonce\0'), 12);
+  const cek = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: aes128gcm'), new Uint8Array([0])), 16);
+  const nonce = hkdfExpandSha256(prk, concat(utf8('Content-Encoding: nonce'), new Uint8Array([0])), 12);
   const ciphertext = gcm(cek, nonce).encrypt(concat(payload, new Uint8Array([2])));
   return concat(salt, uint32be(4096), new Uint8Array([senderPublic.length]), senderPublic, ciphertext);
 }
