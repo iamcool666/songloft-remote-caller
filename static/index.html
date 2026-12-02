@@ -2612,13 +2612,41 @@
                 const heading = document.createElement('div');
                 heading.style.cssText = 'font-weight:700;font-size:16px;margin-bottom:8px;';
                 heading.textContent = '消息通知诊断';
+                const diagnosticText = [message, extra].filter(Boolean).join('\\n');
                 const content = document.createElement('div');
-                content.textContent = [message, extra].filter(Boolean).join('\\n');
+                content.textContent = diagnosticText;
+                const actions = document.createElement('div');
+                actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;';
+                const copy = document.createElement('button');
+                copy.textContent = '复制诊断信息';
+                copy.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
+                copy.addEventListener('click', async () => {
+                    try {
+                        if (navigator.clipboard && window.isSecureContext) {
+                            await navigator.clipboard.writeText(diagnosticText);
+                        } else {
+                            const textarea = document.createElement('textarea');
+                            textarea.value = diagnosticText;
+                            textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+                            document.body.appendChild(textarea);
+                            textarea.focus();
+                            textarea.select();
+                            const copied = document.execCommand('copy');
+                            textarea.remove();
+                            if (!copied) throw new Error('浏览器不允许复制');
+                        }
+                        copy.textContent = '已复制';
+                    } catch (error) {
+                        copy.textContent = '复制失败，请长按选择文字';
+                        console.warn('复制通知诊断信息失败:', error);
+                    }
+                });
                 const close = document.createElement('button');
                 close.textContent = '关闭';
-                close.style.cssText = 'margin-top:12px;padding:8px 18px;border:0;border-radius:18px;background:#aac7ff;color:#10243e;font-weight:700;';
+                close.style.cssText = 'padding:9px 18px;border:0;border-radius:20px;background:transparent;color:#fff;border:1px solid #777;font-weight:700;';
                 close.addEventListener('click', () => panel.remove());
-                panel.append(heading, content, close);
+                actions.append(copy, close);
+                panel.append(heading, content, actions);
             }
 
             async function enableIntercomNotifications() {
