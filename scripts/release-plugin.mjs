@@ -35,9 +35,11 @@ function hasPackageChanges(paths) {
     !path.startsWith('.github/workflows/'));
 }
 function nextVersion(current) {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(current || '');
-  if (!match) throw new Error(`Unsupported Remote Caller version: ${current}`);
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3]) + 1}`;
+  // This fork intentionally continues the established 0.9.x version series.
+  // Fail closed rather than silently restarting at 0.1.0 or switching series.
+  const match = /^0\.9\.(\d+)$/.exec(current || '');
+  if (!match) throw new Error(`Expected Remote Caller version 0.9.x, got: ${current}`);
+  return `0.9.${Number(match[1]) + 1}`;
 }
 function releaseSource(body = '') {
   return /^Source commit: ([a-f0-9]{40})$/m.exec(body)?.[1];
