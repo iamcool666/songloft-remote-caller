@@ -172,7 +172,7 @@ export async function sendPushNotification(
     }
   }
   if (stale.length) {
-    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, subscriptions.filter(item => !stale.includes(item.endpoint)));
+    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, allSubscriptions.filter(item => !stale.includes(item.endpoint)));
     result.staleRemoved = stale.length;
   }
   return result;
