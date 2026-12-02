@@ -123,7 +123,10 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
       'aOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4'
     );
     const expected = (label: string, actual: Uint8Array, encoded: string) => {
-      if (b64url(actual) !== encoded) throw new Error(label + ' 与 RFC 8291 附录 A 不一致');
+      const actualEncoded = b64url(actual);
+      if (actualEncoded !== encoded) {
+        throw new Error(label + ' 与 RFC 8291 附录 A 不一致（实际=' + actualEncoded + '，长度=' + actual.length + '，预期=' + encoded + '）');
+      }
     };
 
     stage = '发送端和接收端公钥';
@@ -138,9 +141,10 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
     ).slice(1);
     expected('ECDH 共享密钥', sharedSecret, 'kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs');
 
-    stage = '认证密钥混合与 IKM';
+    stage = 'PRK_key 认证密钥混合';
     const prkKey = Uint8Array.from(hmac(sha256, authSecret, sharedSecret));
     expected('PRK_key', prkKey, 'Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k');
+    stage = 'IKM HKDF-Expand';
     const keyInfo = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
     const ikm = hkdfExpandSha256(prkKey, keyInfo, 32);
     expected('IKM', ikm, 'S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg');
@@ -222,6 +226,7 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
         decrypted[decrypted.length - 1] !== 2) {
       throw new Error('AES-128-GCM round-trip self-test failed');
     }
+    stage = 'RFC 8291 附录 A 标准向量';
     const rfc8291 = runRfc8291AppendixATest();
     return {
       passed: true,
