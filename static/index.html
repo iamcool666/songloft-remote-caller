@@ -2701,11 +2701,39 @@
                         console.warn('复制通知诊断信息失败:', error);
                     }
                 });
+                const localTest = document.createElement('button');
+                localTest.textContent = '本机通知测试';
+                localTest.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
+                localTest.addEventListener('click', async () => {
+                    localTest.disabled = true;
+                    localTest.textContent = '测试中…';
+                    try {
+                        if (!('Notification' in window) || Notification.permission !== 'granted') {
+                            throw new Error('系统通知权限不是 granted：' + (('Notification' in window) ? Notification.permission : '不支持'));
+                        }
+                        const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/static/');
+                        if (!registration || !registration.active) throw new Error('没有已激活的 Service Worker');
+                        await registration.showNotification('远程呼唤 · 本机通知测试', {
+                            body: '这条通知由 iPhone 本机直接显示，没有经过 Apple 推送服务。',
+                            tag: 'remote-caller-local-notification-test-' + Date.now(),
+                            renotify: true,
+                            icon: 'icon.png',
+                            badge: 'icon.png'
+                        });
+                        localTest.textContent = '本机通知成功';
+                        pushTrace.textContent = '本机通知测试成功：ServiceWorkerRegistration.showNotification() 已完成。\n\n' + pushTrace.textContent;
+                    } catch (error) {
+                        localTest.textContent = '本机通知失败';
+                        pushTrace.textContent = '本机通知测试失败：' + (error?.message || String(error)) + '\n\n' + pushTrace.textContent;
+                    } finally {
+                        localTest.disabled = false;
+                    }
+                });
                 const close = document.createElement('button');
                 close.textContent = '关闭';
                 close.style.cssText = 'padding:9px 18px;border:0;border-radius:20px;background:transparent;color:#fff;border:1px solid #777;font-weight:700;';
                 close.addEventListener('click', () => panel.remove());
-                actions.append(copy, close);
+                actions.append(localTest, copy, close);
                 panel.append(heading, content, actions);
             }
 
