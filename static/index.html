@@ -2599,36 +2599,63 @@
                 });
             }
 
+            // 通知诊断面板：不依赖 Songloft announce，确保 iPhone PWA 中每一步都有可见反馈。
+            function showNotificationStatus(message, extra = '') {
+                let panel = document.getElementById('remote-caller-notification-status');
+                if (!panel) {
+                    panel = document.createElement('div');
+                    panel.id = 'remote-caller-notification-status';
+                    panel.style.cssText = 'position:fixed;z-index:99999;left:16px;right:16px;top:max(16px,env(safe-area-inset-top));padding:16px;border-radius:16px;background:#20242c;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.35);font:14px/1.55 system-ui;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto;';
+                    document.body.appendChild(panel);
+                }
+                panel.innerHTML = '';
+                const heading = document.createElement('div');
+                heading.style.cssText = 'font-weight:700;font-size:16px;margin-bottom:8px;';
+                heading.textContent = '消息通知诊断';
+                const content = document.createElement('div');
+                content.textContent = [message, extra].filter(Boolean).join('\\n');
+                const close = document.createElement('button');
+                close.textContent = '关闭';
+                close.style.cssText = 'margin-top:12px;padding:8px 18px;border:0;border-radius:18px;background:#aac7ff;color:#10243e;font-weight:700;';
+                close.addEventListener('click', () => panel.remove());
+                panel.append(heading, content, close);
+            }
+
             async function enableIntercomNotifications() {
+                showNotificationStatus('已点击开启，正在检查通知环境…', [
+                    '权限：' + (('Notification' in window) ? Notification.permission : '不支持'),
+                    'PWA：' + ((window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) ? '独立模式' : '浏览器模式'),
+                    '推送初始化：' + (notificationPushSetup ? '已完成' : (notificationPushSetupError ? '失败' : '准备中'))
+                ].join('\\n'));
                 if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-                    announce('当前浏览器不支持后台消息通知');
+                    showNotificationStatus('当前浏览器不支持后台消息通知');
                     return;
                 }
                 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
                 if (/iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone) {
-                    announce('请先将远程呼唤添加到主屏幕，再从主屏幕打开后开启通知');
+                    showNotificationStatus('请先将远程呼唤添加到主屏幕，再从主屏幕打开后开启通知');
                     return;
                 }
 
                 if (Notification.permission === 'denied') {
-                    announce('通知权限已被禁止，请在 iPhone 设置中允许远程呼唤发送通知');
+                    showNotificationStatus('通知权限已被禁止，请在 iPhone 设置中允许远程呼唤发送通知');
                     return;
                 }
                 if (Notification.permission === 'default') {
                     const permission = await Notification.requestPermission();
                     if (permission !== 'granted') {
-                        announce('通知权限未开启，可在系统设置中允许远程呼唤发送通知');
+                        showNotificationStatus('通知权限未开启，可在系统设置中允许远程呼唤发送通知');
                         return;
                     }
                     // 权限弹窗会消耗本次用户手势；让用户再次点击，确保 subscribe 有独立手势。
-                    announce('系统通知权限已允许，请再点一次“消息通知”完成订阅');
+                    showNotificationStatus('系统通知权限已允许，请再点一次“消息通知”完成订阅');
                     return;
                 }
 
                 if (!notificationPushSetup) {
-                    announce(notificationPushSetupError
+                    showNotificationStatus(notificationPushSetupError
                         ? '通知服务准备失败：' + (notificationPushSetupError.message || '请稍后重试')
-                        : '通知服务正在准备，请稍后再点一次');
+                        : '通知服务正在准备，请稍后再点一次', '请等待几秒后重新点击。');
                     return;
                 }
 
@@ -2644,28 +2671,32 @@
                     await absoluteFetch('/api/v1/jsplugin/remote-caller/push/subscribe', 'POST', subscription.toJSON());
                     const status = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/status', 'GET');
                     if (!status || !status.success || !status.subscriptionCount) {
-                        announce('订阅没有保存成功，请重新开启通知');
+                        showNotificationStatus('订阅没有保存成功，请重新开启通知', JSON.stringify(status));
                         return;
                     }
                     const test = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/test', 'POST', {});
                     if (!test || !test.success) {
-                        announce('订阅已保存，但测试推送失败：' + (test?.error || '未知错误'));
+                        showNotificationStatus('订阅已保存，但测试推送失败：' + (test?.error || '未知错误'), JSON.stringify(test, null, 2));
                     } else if (test.accepted > 0) {
-                        announce('订阅已保存，推送服务已接受测试通知。请查看 iPhone 系统通知；若仍未出现，问题在推送送达或系统展示环节。');
+                        showNotificationStatus('订阅已保存，推送服务已接受测试通知。请查看 iPhone 系统通知；若仍未出现，问题在推送送达或系统展示环节。', JSON.stringify(test, null, 2));
                     } else if (test.subscriptions === 0) {
-                        announce('测试失败：服务器没有保存任何推送订阅');
+                        showNotificationStatus('测试失败：服务器没有保存任何推送订阅', JSON.stringify(test, null, 2));
                     } else {
-                        announce('测试推送失败：' + (test.details || []).join('；'));
+                        showNotificationStatus('测试推送失败：' + (test.details || []).join('；'), JSON.stringify(test, null, 2));
                     }
                 } catch (error) {
                     console.error('启用消息通知失败:', error);
-                    announce('开启通知失败：' + (error?.payload?.error || error?.message || '请检查推送服务'));
+                    showNotificationStatus('开启通知失败：' + (error?.payload?.error || error?.message || '请检查推送服务'), error?.stack || JSON.stringify(error?.payload || {}, null, 2));
                 }
             }
 
             document.getElementById('btn-shortcut-notifications').addEventListener('click', () => {
                 closeShortcutMenu();
-                enableIntercomNotifications();
+                showNotificationStatus('按钮已触发，正在启动通知检查…');
+                enableIntercomNotifications().catch(error => {
+                    console.error('通知按钮执行异常:', error);
+                    showNotificationStatus('通知按钮执行异常：' + (error?.message || String(error)), error?.stack || '');
+                });
             });
 
             const aboutModal = document.getElementById('about-modal');
