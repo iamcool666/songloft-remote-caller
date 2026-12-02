@@ -2648,7 +2648,7 @@
                         } finally {
                             db.close();
                         }
-                        const registration = await navigator.serviceWorker.getRegistration('static/').catch(() => null);
+                        const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
                         const worker = registration?.active || registration?.waiting || registration?.installing;
                         const workerInfo = 'SW=' + (worker?.state || '未找到') +
                             '; controlled=' + Boolean(navigator.serviceWorker.controller) +
