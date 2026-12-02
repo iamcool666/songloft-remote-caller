@@ -100,13 +100,13 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
     }
     stage = 'HKDF 密钥派生';
     const authSecret = Uint8Array.from(crypto.randomBytes(16));
-    const info = concat(utf8('WebPush: info\\0'), receiverPublic, senderPublic);
+    const info = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
     const ikm = Uint8Array.from(hkdf(sha256, senderSecret, authSecret, info, 32));
     stage = 'AES-GCM 密钥扩展';
     const salt = Uint8Array.from(crypto.randomBytes(16));
     const prk = Uint8Array.from(hmac(sha256, salt, ikm));
-    const cek = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: aes128gcm\\0'), 16));
-    const nonce = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: nonce\\0'), 12));
+    const cek = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: aes128gcm\0'), 16));
+    const nonce = Uint8Array.from(expand(sha256, prk, utf8('Content-Encoding: nonce\0'), 12));
     stage = 'AES-128-GCM 加解密';
     const sample = utf8('remote-caller-webpush-crypto-self-test');
     const encrypted = Uint8Array.from(gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2]))));
