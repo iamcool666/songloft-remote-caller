@@ -11,7 +11,23 @@ self.addEventListener('push', event => {
     badge: 'icon.png',
     data: { url: data.url || '../' }
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil((async () => {
+    try {
+      const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) client.postMessage({ type: 'remote-caller-push-received' });
+      await self.registration.showNotification(title, options);
+    } catch (error) {
+      console.error('[remote-caller] showNotification failed:', error);
+      const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) {
+        client.postMessage({
+          type: 'remote-caller-push-error',
+          message: String(error && error.message ? error.message : error)
+        });
+      }
+      throw error;
+    }
+  })());
 });
 
 self.addEventListener('notificationclick', event => {
