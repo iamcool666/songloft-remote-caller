@@ -2799,7 +2799,7 @@
                         showNotificationStatus('订阅已保存，但测试推送失败：' + (test?.error || '未知错误'), JSON.stringify(test, null, 2));
                     } else if (test.accepted > 0) {
                         showNotificationStatus(test.targeted
-                            ? '已向当前 iPhone 的订阅单独发送测试推送。请查看系统通知，并核对设备识别码与 HTTP 状态。'
+                            ? '测试请求已发送。HTTP 201 仅表示 Apple 已接受请求，不代表 iPhone 已收到；请核对加密自检与推送响应诊断。'
                             : '推送服务已接受测试通知，请查看系统通知。', JSON.stringify(test, null, 2));
                     } else if (test.subscriptions === 0) {
                         showNotificationStatus('测试失败：服务器没有保存任何推送订阅', JSON.stringify(test, null, 2));
