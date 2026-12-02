@@ -47,10 +47,12 @@ export async function getVapidPublicKey(): Promise<string> { return (await getVa
 
 async function vapidAuthorization(endpoint: string, keys: { publicKey: string; privateKey: string }): Promise<string> {
   const audience = new URL(endpoint).origin;
-  // RFC 8292 only requires aud and exp. Do not send a placeholder mailto
-  // subject (localhost is not a useful application-server contact URI).
+  // RFC 8292 application-server contact URI. Use the public project URL,
+  // not a placeholder localhost address.
   const unsigned = jsonPart({ typ: 'JWT', alg: 'ES256' }) + '.' + jsonPart({
-    aud: audience, exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60
+    aud: audience,
+    exp: Math.floor(Date.now() / 1000) + 12 * 60 * 60,
+    sub: 'https://github.com/iamcool666/songloft-remote-caller'
   });
 
   // @noble/curves 1.x signs a precomputed message hash by default.
@@ -79,7 +81,12 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const keys = await getVapidKeys();
   const serverPrivate = unb64url(keys.privateKey);
   const serverPublic = unb64url(keys.publicKey);
-  const sharedSecret = p256.getSharedSecret(serverPrivate, userPublic, false).slice(1);
+  // RFC 8291 uses the 32-byte ECDH x-coordinate as the shared secret.
+  // Compressed SEC1 output is 33 bytes (02/03 || X); strip the prefix.
+  const sharedSecret = p256.getSharedSecret(serverPrivate, userPublic, true).slice(1);
+  if (sharedSecret.length !== 32) {
+    throw new Error('unexpected ECDH shared secret length: ' + sharedSecret.length);
+  }
   const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info\0'), userPublic, serverPublic), 32);
   const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
