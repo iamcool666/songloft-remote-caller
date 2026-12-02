@@ -2562,7 +2562,9 @@
                     // Songloft API 路由会校验插件认证信息，iOS 的 SW 脚本请求不会自动携带该认证。
                     // 插件 static 资源走宿主静态资源服务，无需 API 认证。Push 事件不要求 SW 控制页面，
                     // 因此使用已验证可注册的 /static/ scope 即可。
-                    const workerUrl = '/api/v1/jsplugin/remote-caller/static/sw.js?v=0.9.46';
+                    // 每次打开页面都使用新的脚本 URL，避免旧版本 query 被 iOS PWA 长期复用。
+                    // 订阅仍绑定同一 scope，不会因此重新订阅或更换 endpoint。
+                    const workerUrl = '/api/v1/jsplugin/remote-caller/static/sw.js?v=' + Date.now();
                     const registration = await navigator.serviceWorker.register(
                         workerUrl,
                         { scope: '/api/v1/jsplugin/remote-caller/static/' }
