@@ -74,6 +74,53 @@ async function vapidAuthorization(endpoint: string, keys: { publicKey: string; p
   return 'vapid t=' + unsigned + '.' + b64url(signature) + ', k=' + keys.publicKey;
 }
 
+function randomPrivateKey(): Uint8Array {
+  let privateKey: Uint8Array;
+  do {
+    const hex = crypto.randomBytes(32).toString('hex');
+    privateKey = Uint8Array.from(hex.match(/.{2}/g) || [], x => parseInt(x, 16));
+  } while (!p256.utils.isValidPrivateKey(privateKey));
+  return privateKey;
+}
+
+async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
+  const senderPrivate = randomPrivateKey();
+  const receiverPrivate = randomPrivateKey();
+  const senderPublic = p256.getPublicKey(senderPrivate, false);
+  const receiverPublic = p256.getPublicKey(receiverPrivate, false);
+  const senderSecret = p256.getSharedSecret(senderPrivate, receiverPublic, true).slice(1);
+  const receiverSecret = p256.getSharedSecret(receiverPrivate, senderPublic, true).slice(1);
+  if (senderSecret.length !== 32 || receiverSecret.length !== 32 ||
+      !senderSecret.every((byte, index) => byte === receiverSecret[index])) {
+    throw new Error('ECDH self-test failed');
+  }
+  const authSecret = crypto.randomBytes(16);
+  const info = concat(utf8('WebPush: info\\0'), receiverPublic, senderPublic);
+  const ikm = hkdf(sha256, senderSecret, authSecret, info, 32);
+  const salt = crypto.randomBytes(16);
+  const prk = hmac(sha256, salt, ikm);
+  const cek = expand(sha256, prk, utf8('Content-Encoding: aes128gcm\\0'), 16);
+  const nonce = expand(sha256, prk, utf8('Content-Encoding: nonce\\0'), 12);
+  const sample = utf8('remote-caller-webpush-crypto-self-test');
+  const encrypted = gcm(cek, nonce).encrypt(concat(sample, new Uint8Array([2])));
+  const decrypted = gcm(cek, nonce).decrypt(encrypted);
+  if (decrypted.length !== sample.length + 1 ||
+      !sample.every((byte, index) => byte === decrypted[index]) ||
+      decrypted[decrypted.length - 1] !== 2) {
+    throw new Error('AES-128-GCM round-trip self-test failed');
+  }
+  return {
+    passed: true,
+    ecdh: 'passed',
+    sharedSecretBytes: senderSecret.length,
+    ecdhSidesMatch: true,
+    hkdfOutputBytes: ikm.length,
+    aesKeyBytes: cek.length,
+    nonceBytes: nonce.length,
+    aes128gcmRoundTrip: true
+  };
+}
+
 async function encryptPayload(subscription: PushSubscription, payload: Uint8Array): Promise<Uint8Array> {
   const userPublic = unb64url(subscription.keys.p256dh);
   const authSecret = unb64url(subscription.keys.auth);
@@ -134,7 +181,7 @@ export async function sendPushNotification(
   const subscriptions = targetEndpoint
     ? allSubscriptions.filter(item => item.endpoint === targetEndpoint)
     : allSubscriptions;
-  const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [] };
+  const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [], deliveries: [] };
   if (targetEndpoint && subscriptions.length === 0) {
     result.failed = 1;
     result.details.push('当前设备的订阅未在服务器找到，请重新开启消息通知');
@@ -165,7 +212,7 @@ export async function sendPushNotification(
       } else {
         const responseText = (await response.text()).slice(0, 240);
         result.failed++;
-        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
+        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + '（' + responseTimeMs + ' ms）' + (responseText ? ': ' + responseText : ''));
         songloft.log.warn('[push] provider returned HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
         if (response.status === 404 || response.status === 410) stale.push(subscription.endpoint);
       }
