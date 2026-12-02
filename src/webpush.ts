@@ -121,14 +121,26 @@ export async function getPushSubscriptionCount(): Promise<number> {
   return subscriptions.length;
 }
 
-export async function sendPushNotification(data: { title: string; body: string; tag: string; url: string }): Promise<PushDeliveryResult> {
-  const subscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+export async function sendPushNotification(
+  data: { title: string; body: string; tag: string; url: string },
+  targetEndpoint?: string
+): Promise<PushDeliveryResult> {
+  const allSubscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  const subscriptions = targetEndpoint
+    ? allSubscriptions.filter(item => item.endpoint === targetEndpoint)
+    : allSubscriptions;
   const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [] };
+  if (targetEndpoint && subscriptions.length === 0) {
+    result.failed = 1;
+    result.details.push('当前设备的订阅未在服务器找到，请重新开启消息通知');
+    return result;
+  }
   if (!subscriptions.length) return result;
   const vapid = await getVapidKeys();
   const payload = utf8(JSON.stringify(data));
   const stale: string[] = [];
   for (const subscription of subscriptions) {
+    const endpointId = b64url(sha256(utf8(subscription.endpoint))).slice(0, 10);
     try {
       const body = await encryptPayload(subscription, payload);
       const response = await fetch(subscription.endpoint, {
@@ -144,18 +156,18 @@ export async function sendPushNotification(data: { title: string; body: string; 
       });
       if (response.ok) {
         result.accepted++;
-        result.details.push('HTTP ' + response.status);
+        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status);
       } else {
         const responseText = (await response.text()).slice(0, 240);
         result.failed++;
-        result.details.push('HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
+        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
         songloft.log.warn('[push] provider returned HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
         if (response.status === 404 || response.status === 410) stale.push(subscription.endpoint);
       }
     } catch (error) {
       result.failed++;
       const message = String(error);
-      result.details.push(message.slice(0, 240));
+      result.details.push('设备 ' + endpointId + '：' + message.slice(0, 220));
       songloft.log.warn('[push] delivery failed: ' + message);
     }
   }
