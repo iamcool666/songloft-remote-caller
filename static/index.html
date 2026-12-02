@@ -2616,7 +2616,7 @@
                 const heading = document.createElement('div');
                 heading.style.cssText = 'font-weight:700;font-size:16px;margin-bottom:8px;';
                 heading.textContent = '消息通知诊断';
-                const diagnosticText = [message, extra].filter(Boolean).join('\\n');
+                const diagnosticText = [message, extra].filter(Boolean).join('\n');
                 const content = document.createElement('div');
                 content.textContent = diagnosticText;
                 const pushTrace = document.createElement('div');
@@ -2630,9 +2630,22 @@
                         if (!worker) throw new Error('没有活动的 Service Worker');
                         const channel = new MessageChannel();
                         const response = await new Promise((resolve, reject) => {
-                            const timer = setTimeout(() => reject(new Error('读取推送记录超时')), 5000);
-                            channel.port1.onmessage = event => { clearTimeout(timer); resolve(event.data); };
-                            worker.postMessage({ type: 'remote-caller-get-push-diagnostics' }, [channel.port2]);
+                            let settled = false;
+                            const finish = (callback, value) => {
+                                if (settled) return;
+                                settled = true;
+                                clearTimeout(timer);
+                                channel.port1.close();
+                                callback(value);
+                            };
+                            const timer = setTimeout(() => finish(reject, new Error('Service Worker 未响应诊断读取请求（5 秒超时）；可能仍在运行旧版脚本，或消息处理器未激活')), 5000);
+                            channel.port1.onmessage = event => finish(resolve, event.data);
+                            channel.port1.onmessageerror = () => finish(reject, new Error('Service Worker 返回消息无法解析'));
+                            try {
+                                worker.postMessage({ type: 'remote-caller-get-push-diagnostics' }, [channel.port2]);
+                            } catch (error) {
+                                finish(reject, new Error('无法向 Service Worker 发送诊断请求：' + (error?.message || error)));
+                            }
                         });
                         if (!response?.success) throw new Error(response?.error || '读取失败');
                         pushTrace.textContent = response.records?.length
@@ -2649,11 +2662,12 @@
                 copy.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
                 copy.addEventListener('click', async () => {
                     try {
+                        const fullDiagnosticText = [diagnosticText, 'Service Worker 推送记录：', pushTrace.textContent].join('\n\n');
                         if (navigator.clipboard && window.isSecureContext) {
-                            await navigator.clipboard.writeText(diagnosticText);
+                            await navigator.clipboard.writeText(fullDiagnosticText);
                         } else {
                             const textarea = document.createElement('textarea');
-                            textarea.value = diagnosticText;
+                            textarea.value = fullDiagnosticText;
                             textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
                             document.body.appendChild(textarea);
                             textarea.focus();
