@@ -2538,7 +2538,7 @@
             });
 
 
-            // ====== iOS PWA Web Push（必须由用户点击触发授权） ======
+            // ====== iOS PWA Web Push：预先准备，订阅动作直接由点击触发 ======
             function base64UrlToBytes(value) {
                 const padding = '='.repeat((4 - value.length % 4) % 4);
                 const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -2546,27 +2546,19 @@
                 return Uint8Array.from(raw, ch => ch.charCodeAt(0));
             }
 
-            async function enableIntercomNotifications() {
-                if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-                    announce('当前浏览器不支持后台消息通知');
-                    return;
-                }
-                const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-                if (/iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone) {
-                    announce('请先将远程呼唤添加到主屏幕，再从主屏幕打开后开启通知');
-                    return;
-                }
+            let notificationPushSetup = null;
+            let notificationPushSetupError = null;
+
+            // 在用户点击之前完成网络请求和 Service Worker 激活。
+            // iOS 要求 pushManager.subscribe() 由用户手势直接触发，不能先 await 网络请求。
+            (async () => {
                 try {
-                    const permission = await Notification.requestPermission();
-                    if (permission !== 'granted') {
-                        announce('通知权限未开启，可在系统设置中允许远程呼唤发送通知');
-                        return;
+                    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                        throw new Error('当前浏览器不支持后台消息通知');
                     }
                     const config = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/config', 'GET');
                     if (!config || !config.publicKey) throw new Error('推送服务尚未就绪');
-                    // 该 Service Worker 的 scope 是 /static/，不覆盖当前插件页面。
-                    // 因此不能等待 navigator.serviceWorker.ready（它只会等待控制当前页面的注册）。
-                    // 必须等待本次注册自己的 worker 进入 activated 状态。
+
                     const registration = await navigator.serviceWorker.register('static/sw.js', { scope: 'static/' });
                     const worker = registration.installing || registration.waiting || registration.active;
                     if (!worker) throw new Error('Service Worker 未创建');
@@ -2588,13 +2580,56 @@
                             onStateChange();
                         });
                     }
-                    let subscription = await registration.pushManager.getSubscription();
-                    if (!subscription) {
-                        subscription = await registration.pushManager.subscribe({
-                            userVisibleOnly: true,
-                            applicationServerKey: base64UrlToBytes(config.publicKey)
-                        });
+                    notificationPushSetup = { config, registration };
+                    notificationPushSetupError = null;
+                } catch (error) {
+                    notificationPushSetupError = error;
+                    console.error('准备消息通知失败:', error);
+                }
+            })();
+
+            async function enableIntercomNotifications() {
+                if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                    announce('当前浏览器不支持后台消息通知');
+                    return;
+                }
+                const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                if (/iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone) {
+                    announce('请先将远程呼唤添加到主屏幕，再从主屏幕打开后开启通知');
+                    return;
+                }
+
+                if (Notification.permission === 'denied') {
+                    announce('通知权限已被禁止，请在 iPhone 设置中允许远程呼唤发送通知');
+                    return;
+                }
+                if (Notification.permission === 'default') {
+                    const permission = await Notification.requestPermission();
+                    if (permission !== 'granted') {
+                        announce('通知权限未开启，可在系统设置中允许远程呼唤发送通知');
+                        return;
                     }
+                    // 权限弹窗会消耗本次用户手势；让用户再次点击，确保 subscribe 有独立手势。
+                    announce('系统通知权限已允许，请再点一次“消息通知”完成订阅');
+                    return;
+                }
+
+                if (!notificationPushSetup) {
+                    announce(notificationPushSetupError
+                        ? '通知服务准备失败：' + (notificationPushSetupError.message || '请稍后重试')
+                        : '通知服务正在准备，请稍后再点一次');
+                    return;
+                }
+
+                try {
+                    const { config, registration } = notificationPushSetup;
+                    // 不先 await getSubscription；subscribe 在本次点击事件中直接调用。
+                    // 同一 VAPID key 下已有订阅时，浏览器会返回现有订阅。
+                    const subscriptionPromise = registration.pushManager.subscribe({
+                        userVisibleOnly: true,
+                        applicationServerKey: base64UrlToBytes(config.publicKey)
+                    });
+                    const subscription = await subscriptionPromise;
                     await absoluteFetch('/api/v1/jsplugin/remote-caller/push/subscribe', 'POST', subscription.toJSON());
                     announce('消息通知已开启');
                 } catch (error) {
