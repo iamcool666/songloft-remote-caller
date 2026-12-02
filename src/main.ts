@@ -1,6 +1,6 @@
 /// <reference types="@songloft/plugin-sdk" />
 import { jsonResponse, createRouter, parseQuery, HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk';
-import { getVapidPublicKey, savePushSubscription, removePushSubscription, sendPushNotification } from './webpush';
+import { getVapidPublicKey, getPushSubscriptionCount, savePushSubscription, removePushSubscription, sendPushNotification } from './webpush';
 
 const router = createRouter();
 
@@ -87,6 +87,32 @@ router.post('/push/unsubscribe', async (req: HTTPRequest) => {
         return jsonResponse({ success: true });
     } catch (e: any) {
         return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+router.get('/push/status', async () => {
+    try {
+        return jsonResponse({
+            success: true,
+            subscriptionCount: await getPushSubscriptionCount(),
+            vapidConfigured: !!(await getVapidPublicKey())
+        });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/push/test', async () => {
+    try {
+        const result = await sendPushNotification({
+            title: '远程呼唤通知测试',
+            body: '如果你看到了这条系统通知，说明 iPhone 推送链路已打通。',
+            tag: 'remote-caller-push-test',
+            url: '/api/v1/jsplugin/remote-caller/'
+        });
+        return jsonResponse({ success: true, ...result });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
     }
 });
 
