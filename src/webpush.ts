@@ -145,7 +145,8 @@ function runRfc8291AppendixATest(): Record<string, unknown> {
     const prkKey = Uint8Array.from(hmac(sha256, authSecret, sharedSecret));
     expected('PRK_key', prkKey, 'Snr3JMxaHVDXHWJn5wdC52WjpCtd2EIEGBykDcZW32k');
     stage = 'IKM HKDF-Expand';
-    const keyInfo = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
+    const keyInfo = concat(utf8('WebPush: info'), new Uint8Array([0]), receiverPublic, senderPublic);
+    if (keyInfo.length !== 144) throw new Error('RFC 8291 key_info 长度错误：' + keyInfo.length + '（预期 144，必须包含 0x00 分隔字节）');
     const ikm = hkdfExpandSha256(prkKey, keyInfo, 32);
     expected('IKM', ikm, 'S4lYMb_L0FxCeq0WhDx813KgSYqU26kOyzWUdsXYyrg');
 
@@ -210,7 +211,7 @@ async function runCryptoSelfTest(): Promise<Record<string, unknown>> {
     }
     stage = 'HKDF 密钥派生';
     const authSecret = Uint8Array.from(crypto.randomBytes(16));
-    const info = concat(utf8('WebPush: info\0'), receiverPublic, senderPublic);
+    const info = concat(utf8('WebPush: info'), new Uint8Array([0]), receiverPublic, senderPublic);
     const ikm = Uint8Array.from(hkdf(sha256, senderSecret, authSecret, info, 32));
     stage = 'AES-GCM 密钥扩展';
     const salt = Uint8Array.from(crypto.randomBytes(16));
@@ -262,7 +263,7 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   if (sharedSecret.length !== 32) {
     throw new Error('unexpected ECDH shared secret length: ' + sharedSecret.length);
   }
-  const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info\0'), userPublic, senderPublic), 32);
+  const ikm = hkdf(sha256, sharedSecret, authSecret, concat(utf8('WebPush: info'), new Uint8Array([0]), userPublic, senderPublic), 32);
   const saltHex = crypto.randomBytes(16).toString('hex');
   const salt = Uint8Array.from(saltHex.match(/.{2}/g) || [], x => parseInt(x, 16));
   const prk = hmac(sha256, salt, ikm);
