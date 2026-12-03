@@ -45,3 +45,4 @@ jobs:
     uses: ./.github/workflows/cleanup-releases.yml
     with:
       delete: true
+    secrets: inherit
