@@ -1,0 +1,62 @@
+name: Cleanup old releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: '勾选后真正删除；不勾选只预览清理清单'
+        required: true
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      delete:
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep latest 5 releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DELETE_OLD: ${{ inputs.delete }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          releases="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -s 'add | sort_by(.published_at // .created_at) | reverse')"
+
+          echo "当前 Release 总数：$(jq 'length' <<< "$releases")"
+          echo "保留以下最新 5 个 Release："
+          jq -r '.[0:5][] | "  保留 \(.tag_name)  \(.published_at // .created_at)"' <<< "$releases"
+
+          mapfile -t old_ids < <(jq -r '.[5:][] | [.id, .tag_name] | @tsv' <<< "$releases")
+
+          if [[ ${#old_ids[@]} -eq 0 ]]; then
+            echo "没有需要清理的旧 Release。"
+            exit 0
+          fi
+
+          echo "待清理数量：${#old_ids[@]}"
+          for item in "${old_ids[@]}"; do
+            IFS=$'\t' read -r id tag <<< "$item"
+            if [[ "$DELETE_OLD" == "true" ]]; then
+              echo "删除 Release：$tag (id=$id)"
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/$id"
+            else
+              echo "预览，不删除：$tag (id=$id)"
+            fi
+          done
+
+          if [[ "$DELETE_OLD" != "true" ]]; then
+            echo "预览结束。重新运行工作流并勾选 delete，才会真正删除。"
+          else
+            echo "清理完成。只删除 Release 记录及附件，Git Tag 和代码提交均保留。"
+          fi
