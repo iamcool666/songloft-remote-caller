@@ -31,7 +31,7 @@ jobs:
           set -euo pipefail
 
           releases="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-            | jq -s 'add | sort_by(.published_at // .created_at) | reverse')"
+            | jq 'add | sort_by(.published_at // .created_at) | reverse')"
 
           echo "当前 Release 总数：$(jq 'length' <<< "$releases")"
           echo "保留以下最新 5 个 Release："
