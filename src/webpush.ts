@@ -7,7 +7,36 @@ import { sha256 } from '@noble/hashes/sha256';
 const VAPID_KEY = 'remote_caller_vapid_v1';
 const SUBSCRIPTIONS_KEY = 'remote_caller_push_subscriptions_v1';
 
-type PushSubscription = { endpoint: string; expirationTime?: number | null; keys: { p256dh: string; auth: string } };
+export type PushSubscriptionMeta = {
+  clientId?: string;
+  deviceName?: string;
+  osInfo?: string;
+  disabled?: boolean;
+  createdAt?: number;
+  updatedAt?: number;
+  lastPushAt?: number;
+  lastPushStatus?: string;
+};
+
+export type PushSubscription = {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: { p256dh: string; auth: string };
+  meta?: PushSubscriptionMeta;
+};
+
+export type PushDeviceInfo = {
+  id: string;
+  clientId: string;
+  deviceName: string;
+  osInfo: string;
+  provider: string;
+  disabled: boolean;
+  createdAt: number | null;
+  updatedAt: number | null;
+  lastPushAt: number | null;
+  lastPushStatus: string;
+};
 
 function b64url(bytes: Uint8Array): string {
   let binary = '';
@@ -26,8 +55,6 @@ function concat(...parts: Uint8Array[]): Uint8Array {
   return out;
 }
 function utf8(s: string): Uint8Array { return new TextEncoder().encode(s); }
-// All Web Push HKDF-Expand outputs here are at most one SHA-256 block.
-// RFC 5869 T(1) = HMAC(PRK, info || 0x01); truncation gives the requested length.
 function hkdfExpandSha256(prk: Uint8Array, info: Uint8Array, length: number): Uint8Array {
   if (!Number.isInteger(length) || length < 0 || length > 32) {
     throw new Error('HKDF-SHA256 output length must be between 0 and 32 bytes');
@@ -36,6 +63,23 @@ function hkdfExpandSha256(prk: Uint8Array, info: Uint8Array, length: number): Ui
 }
 function uint32be(n: number): Uint8Array { return new Uint8Array([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]); }
 function jsonPart(value: unknown): string { return b64url(utf8(JSON.stringify(value))); }
+
+function getEndpointId(endpoint: string): string {
+  return b64url(sha256(utf8(endpoint))).slice(0, 10);
+}
+
+function detectPushProvider(endpoint: string): string {
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    if (host.includes('apple.com')) return 'Apple Push';
+    if (host.includes('fcm.googleapis.com') || host.includes('googleapis.com')) return 'Google FCM';
+    if (host.includes('mozilla.com')) return 'Mozilla Push';
+    if (host.includes('windows.com')) return 'Windows Push';
+    return host;
+  } catch {
+    return 'Web Push';
+  }
+}
 
 async function getVapidKeys(): Promise<{ publicKey: string; privateKey: string }> {
   const saved: any = await songloft.persistentStorage.get(VAPID_KEY);
@@ -53,8 +97,6 @@ async function getVapidKeys(): Promise<{ publicKey: string; privateKey: string }
 
 export async function getVapidPublicKey(): Promise<string> { return (await getVapidKeys()).publicKey; }
 
-// Apple recommends not refreshing a Web Push VAPID JWT more than once per hour.
-// Cache separately for each push-service audience and VAPID public key.
 const vapidAuthorizationCache = new Map<string, { authorization: string; createdAt: number }>();
 const VAPID_JWT_CACHE_MS = 60 * 60 * 1000;
 
@@ -67,18 +109,12 @@ async function vapidAuthorization(endpoint: string, keys: { publicKey: string; p
     return cached.authorization;
   }
 
-  // RFC 8292 application-server contact URI. Use the public project URL,
-  // not a placeholder localhost address. The 12-hour expiry is within
-  // the maximum VAPID token lifetime.
   const unsigned = jsonPart({ typ: 'JWT', alg: 'ES256' }) + '.' + jsonPart({
     aud: audience,
     exp: Math.floor(now / 1000) + 12 * 60 * 60,
     sub: 'https://github.com/iamcool666/songloft-remote-caller'
   });
 
-  // @noble/curves 1.x signs a precomputed message hash by default.
-  // Keep the prehash behavior explicit so a future dependency upgrade cannot
-  // silently change the VAPID JWT signature semantics.
   const digest = sha256(utf8(unsigned));
   const privateKey = unb64url(keys.privateKey);
   const publicKey = unb64url(keys.publicKey);
@@ -109,7 +145,6 @@ function randomPrivateKey(): Uint8Array {
 function runRfc8291AppendixATest(): Record<string, unknown> {
   let stage = 'RFC 8291 测试向量初始化';
   try {
-    // Public interoperability test vector from RFC 8291 Appendix A.
     const senderPrivate = unb64url('yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw');
     const receiverPrivate = unb64url('q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94');
     const authSecret = unb64url('BTBZMqHH6r4Tts7J_aSIgg');
@@ -249,16 +284,12 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
   const userPublic = unb64url(subscription.keys.p256dh);
   const authSecret = unb64url(subscription.keys.auth);
   if (userPublic.length !== 65 || authSecret.length !== 16) throw new Error('invalid subscription key material');
-  // RFC 8291 requires a fresh application-server ECDH key pair for every
-  // message. VAPID keys authenticate the HTTP request; they are not the
-  // per-message ECDH key pair.
   let senderPrivate: Uint8Array;
   do {
     const hex = crypto.randomBytes(32).toString('hex');
     senderPrivate = Uint8Array.from(hex.match(/.{2}/g) || [], x => parseInt(x, 16));
   } while (!p256.utils.isValidPrivateKey(senderPrivate));
   const senderPublic = p256.getPublicKey(senderPrivate, false);
-  // ECDH returns the compressed point (02/03 || X); RFC 8291 uses X only.
   const sharedSecret = p256.getSharedSecret(senderPrivate, userPublic, true).slice(1);
   if (sharedSecret.length !== 32) {
     throw new Error('unexpected ECDH shared secret length: ' + sharedSecret.length);
@@ -274,16 +305,119 @@ async function encryptPayload(subscription: PushSubscription, payload: Uint8Arra
 }
 
 export async function savePushSubscription(subscription: PushSubscription): Promise<void> {
-  if (!subscription?.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) throw new Error('invalid push subscription');
+  if (!subscription?.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) {
+    throw new Error('invalid push subscription');
+  }
+  const now = Date.now();
   const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
-  const next = current.filter(item => item.endpoint !== subscription.endpoint);
-  next.push(subscription);
+  const incomingClientId = String(subscription.meta?.clientId || '').trim();
+  const existing = current.find(item =>
+    item.endpoint === subscription.endpoint ||
+    (incomingClientId && item.meta?.clientId === incomingClientId)
+  );
+  const next = current.filter(item =>
+    item.endpoint !== subscription.endpoint &&
+    !(incomingClientId && item.meta?.clientId === incomingClientId)
+  );
+
+  const prevMeta = existing?.meta || {};
+  const incomingName = String(subscription.meta?.deviceName || '').trim();
+  const incomingOs = String(subscription.meta?.osInfo || '').trim();
+
+  next.push({
+    endpoint: subscription.endpoint,
+    expirationTime: subscription.expirationTime ?? null,
+    keys: subscription.keys,
+    meta: {
+      clientId: incomingClientId || prevMeta.clientId || '',
+      deviceName: incomingName || prevMeta.deviceName || '',
+      osInfo: incomingOs || prevMeta.osInfo || '',
+      disabled: false,
+      createdAt: prevMeta.createdAt || now,
+      updatedAt: now,
+      lastPushAt: prevMeta.lastPushAt,
+      lastPushStatus: prevMeta.lastPushStatus
+    }
+  });
   await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, next.slice(-100));
 }
+
 export async function removePushSubscription(endpoint: string): Promise<void> {
   const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
   await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, current.filter(item => item.endpoint !== endpoint));
 }
+
+export async function removePushDeviceById(id: string): Promise<boolean> {
+  const target = String(id || '').trim();
+  if (!target) return false;
+  const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  const next = current.filter(item => getEndpointId(item.endpoint) !== target && item.endpoint !== target);
+  if (next.length === current.length) return false;
+  await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, next);
+  return true;
+}
+
+export async function setPushDeviceDisabled(id: string, disabled: boolean): Promise<boolean> {
+  const target = String(id || '').trim();
+  if (!target) return false;
+  const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  let updated = false;
+  for (const item of current) {
+    if (getEndpointId(item.endpoint) === target || item.endpoint === target) {
+      item.meta = { ...(item.meta || {}), disabled: Boolean(disabled), updatedAt: Date.now() };
+      updated = true;
+    }
+  }
+  if (updated) {
+    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, current);
+  }
+  return updated;
+}
+
+export async function renamePushDevice(target: { id?: string; clientId?: string; deviceName: string }): Promise<boolean> {
+  const id = String(target.id || '').trim();
+  const clientId = String(target.clientId || '').trim();
+  const deviceName = String(target.deviceName || '').trim().slice(0, 24);
+  if (!deviceName || (!id && !clientId)) return false;
+
+  const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  let updated = false;
+  for (const item of current) {
+    const matchId = id && getEndpointId(item.endpoint) === id;
+    const matchClient = clientId && item.meta?.clientId === clientId;
+    if (matchId || matchClient) {
+      item.meta = { ...(item.meta || {}), deviceName, updatedAt: Date.now() };
+      updated = true;
+    }
+  }
+  if (updated) {
+    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, current);
+  }
+  return updated;
+}
+
+export async function listPushDevices(): Promise<PushDeviceInfo[]> {
+  const current: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
+  return current.map((item, idx) => {
+    const id = getEndpointId(item.endpoint);
+    const provider = detectPushProvider(item.endpoint);
+    const meta = item.meta || {};
+    const fallbackName = provider === 'Apple Push' ? `iPhone #${idx + 1}` : `设备 #${idx + 1}`;
+    return {
+      id,
+      clientId: String(meta.clientId || ''),
+      deviceName: String(meta.deviceName || fallbackName),
+      osInfo: String(meta.osInfo || (provider === 'Apple Push' ? 'iOS' : '未知系统')),
+      provider,
+      disabled: Boolean(meta.disabled),
+      createdAt: meta.createdAt || null,
+      updatedAt: meta.updatedAt || null,
+      lastPushAt: meta.lastPushAt || null,
+      lastPushStatus: String(meta.lastPushStatus || '')
+    };
+  });
+}
+
 export type PushDeliveryResult = {
   subscriptions: number;
   accepted: number;
@@ -301,12 +435,27 @@ export async function getPushSubscriptionCount(): Promise<number> {
 
 export async function sendPushNotification(
   data: { title: string; body: string; tag: string; url: string },
-  targetEndpoint?: string
+  target?: string | { endpoint?: string; deviceName?: string }
 ): Promise<PushDeliveryResult> {
   const allSubscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
-  const subscriptions = targetEndpoint
-    ? allSubscriptions.filter(item => item.endpoint === targetEndpoint)
-    : allSubscriptions;
+  const targetEndpoint = typeof target === 'string' ? target : (target?.endpoint || '');
+  const targetDeviceName = typeof target === 'object' && target?.deviceName
+    ? target.deviceName.trim().toLowerCase()
+    : '';
+
+  let subscriptions = allSubscriptions;
+  if (targetEndpoint) {
+    subscriptions = allSubscriptions.filter(item => item.endpoint === targetEndpoint);
+  } else if (targetDeviceName) {
+    const matched = allSubscriptions.filter((item, idx) => {
+      const provider = detectPushProvider(item.endpoint);
+      const fallbackName = provider === 'Apple Push' ? `iPhone #${idx + 1}` : `设备 #${idx + 1}`;
+      const actualName = String(item.meta?.deviceName || fallbackName).trim().toLowerCase();
+      return actualName === targetDeviceName;
+    });
+    subscriptions = matched.length ? matched : allSubscriptions;
+  }
+
   const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [], deliveries: [] };
   if (targetEndpoint && subscriptions.length === 0) {
     result.failed = 1;
@@ -314,14 +463,15 @@ export async function sendPushNotification(
     return result;
   }
   if (!subscriptions.length) return result;
-  // Run a real local cryptographic round-trip before attempting delivery.
-  // This validates the primitives and key derivation independently of APNs.
   result.cryptoSelfTest = await runCryptoSelfTest();
   const vapid = await getVapidKeys();
   const payload = utf8(JSON.stringify(data));
   const stale: string[] = [];
   for (const subscription of subscriptions) {
-    const endpointId = b64url(sha256(utf8(subscription.endpoint))).slice(0, 10);
+    const endpointId = getEndpointId(subscription.endpoint);
+    const deviceLabel = subscription.meta?.deviceName
+      ? `${subscription.meta.deviceName}(${endpointId.slice(0, 6)})`
+      : `设备 ${endpointId}`;
     try {
       const body = await encryptPayload(subscription, payload);
       const requestStartedAt = Date.now();
@@ -338,7 +488,7 @@ export async function sendPushNotification(
       });
       const responseTimeMs = Date.now() - requestStartedAt;
       const delivery: Record<string, unknown> = {
-        device: endpointId,
+        device: deviceLabel,
         status: response.status,
         acceptedByProvider: response.ok,
         responseTimeMs,
@@ -352,25 +502,29 @@ export async function sendPushNotification(
       result.deliveries.push(delivery);
       if (response.ok) {
         result.accepted++;
-        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + '（服务商已接受，' + responseTimeMs + ' ms）');
+        subscription.meta = { ...(subscription.meta || {}), lastPushAt: Date.now(), lastPushStatus: '成功' };
+        result.details.push(`${deviceLabel}：HTTP ${response.status}（服务商已接受，${responseTimeMs} ms）`);
       } else {
         const responseText = (await response.text()).slice(0, 240);
         delivery.responseBody = responseText || undefined;
         result.failed++;
-        result.details.push('设备 ' + endpointId + '：HTTP ' + response.status + '（' + responseTimeMs + ' ms）' + (responseText ? ': ' + responseText : ''));
+        subscription.meta = { ...(subscription.meta || {}), lastPushAt: Date.now(), lastPushStatus: `失败(HTTP ${response.status})` };
+        result.details.push(`${deviceLabel}：HTTP ${response.status}（${responseTimeMs} ms）${responseText ? ': ' + responseText : ''}`);
         songloft.log.warn('[push] provider returned HTTP ' + response.status + (responseText ? ': ' + responseText : ''));
         if (response.status === 404 || response.status === 410) stale.push(subscription.endpoint);
       }
     } catch (error) {
       result.failed++;
       const message = String(error);
-      result.details.push('设备 ' + endpointId + '：' + message.slice(0, 220));
+      subscription.meta = { ...(subscription.meta || {}), lastPushAt: Date.now(), lastPushStatus: '请求异常' };
+      result.details.push(`${deviceLabel}：${message.slice(0, 220)}`);
       songloft.log.warn('[push] delivery failed: ' + message);
     }
   }
-  if (stale.length) {
-    await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, allSubscriptions.filter(item => !stale.includes(item.endpoint)));
-    result.staleRemoved = stale.length;
-  }
+  const remaining = stale.length
+    ? allSubscriptions.filter(item => !stale.includes(item.endpoint))
+    : allSubscriptions;
+  await songloft.persistentStorage.set(SUBSCRIPTIONS_KEY, remaining);
+  result.staleRemoved = stale.length;
   return result;
 }

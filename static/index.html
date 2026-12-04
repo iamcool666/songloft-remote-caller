@@ -10,8 +10,8 @@
     <meta name="theme-color" content="#111318" media="(prefers-color-scheme: dark)">
     <meta name="apple-mobile-web-app-title" content="远程呼唤">
     <title>远程呼唤</title>
-    <link rel="icon" href="static/icon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" sizes="180x180" type="image/png" href="static/icon.png">
+    <link rel="icon" href="static/icon.png" type="image/png">
+    <link rel="apple-touch-icon" href="static/icon.png">
     <style>
         /* ================= 独立 PWA 自动跟随系统深色模式 ================= */
         @media (prefers-color-scheme: dark) {
@@ -224,6 +224,10 @@
         .speaker-item.center:not(.offline) .name-label {
             background: var(--md-primary);
             border-color: #fff;
+        }
+        .speaker-item.center .name-label {
+            cursor: pointer;
+            touch-action: manipulation;
         }
 
         .speaker-item.offline {
@@ -612,14 +616,36 @@
             border-radius: 16px 16px 16px 4px;
             font-size: 13px;
             font-weight: bold;
+            min-width: 44px;
+            min-height: 20px;
             max-width: calc(min(50vw, 240px) - clamp(55px, 15vmin, 70px) - 14px);
             box-shadow: 0 clamp(4px, 1vh, 8px) 0 #274777;
             word-break: break-word;
             line-height: 1.45;
             position: relative;
+            box-sizing: border-box;
+        }
+        .bot-bubble.is-empty {
+            min-width: 52px;
+            min-height: 36px;
+        }
+        .bot-bubble.is-empty #bot-mouth-icon {
+            display: none;
         }
         #bot-reply-text {
             word-wrap: break-word;
+        }
+        #bot-reply-time {
+            font-size: 10px;
+            font-weight: normal;
+            color: var(--md-on-surface-variant);
+            margin-top: 3px;
+            line-height: 1.2;
+            text-align: right;
+            white-space: nowrap;
+        }
+        #bot-reply-time:empty {
+            display: none;
         }
         .bot-bubble::before {
             content: '';
@@ -661,7 +687,7 @@
             100% { transform: scale(1.12); }
         }
 
-        /* ================= 历史记录弹窗样式 ================= */
+        /* ================= 历史记录弹窗样式（方案 B + 精简时间） ================= */
         #history-modal {
             position: fixed;
             inset: 0;
@@ -692,14 +718,72 @@
             overflow: hidden;
         }
         .history-header {
-            padding: 16px;
+            padding: 12px 14px 12px 16px;
             background: var(--md-primary);
             color: var(--md-on-primary);
-            font-weight: bold;
-            font-size: 16px;
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 8px;
+        }
+        .history-title-group {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1;
+        }
+        .history-main-title {
+            font-weight: bold;
+            font-size: 16px;
+            line-height: 1.2;
+        }
+        .history-subtitle {
+            font-size: 12px;
+            opacity: 0.85;
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .history-header-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .history-time-btn {
+            background: rgba(255,255,255,0.16);
+            color: var(--md-on-primary);
+            border: 1px solid rgba(255,255,255,0.4);
+            border-radius: 14px;
+            width: 28px;
+            height: 26px;
+            padding: 0;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background 0.2s, color 0.2s;
+        }
+        .history-time-btn .material-symbols-outlined {
+            font-size: 17px;
+            line-height: 1;
+        }
+        .history-time-btn.active {
+            background: var(--md-on-primary);
+            color: var(--md-primary);
+            border-color: var(--md-on-primary);
+        }
+        .history-scope-btn {
+            background: rgba(255,255,255,0.2);
+            color: var(--md-on-primary);
+            border: 1px solid rgba(255,255,255,0.45);
+            border-radius: 14px;
+            padding: 4px 10px;
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            white-space: nowrap;
         }
         .close-history {
             cursor: pointer;
@@ -708,15 +792,45 @@
             color: var(--md-on-primary);
             font-size: 24px;
             line-height: 1;
-            padding: 0 8px;
+            padding: 0 4px;
         }
         .history-content {
-            padding: 16px;
+            padding: 14px 16px;
             overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
             display: flex;
             flex-direction: column;
-            gap: 16px;
+            gap: 10px;
             flex: 1;
+        }
+        .history-speaker-divider {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin: 6px 0 0 0;
+        }
+        .history-speaker-divider::before,
+        .history-speaker-divider::after {
+            content: '';
+            height: 1px;
+            flex: 1;
+            background: var(--md-outline-variant);
+            opacity: 0.5;
+        }
+        .history-speaker-divider span {
+            font-size: 11px;
+            font-weight: bold;
+            color: var(--md-primary);
+            background: var(--md-surface-container, rgba(128,128,128,0.12));
+            border: 1px solid var(--md-outline-variant);
+            padding: 2px 10px;
+            border-radius: 99px;
+            max-width: 72%;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
         .history-item {
             display: flex;
@@ -727,7 +841,30 @@
             font-size: 11px;
             color: var(--md-on-surface-variant, #888);
             align-self: center;
-            margin-bottom: 4px;
+            margin-top: 4px;
+            margin-bottom: 2px;
+            cursor: pointer;
+        }
+        .history-time:not(.is-milestone) {
+            display: none;
+        }
+        .history-time .time-full {
+            display: none;
+        }
+        .history-content.show-all-times .history-time {
+            display: block;
+        }
+        .history-content.show-all-times .history-time .time-short {
+            display: none;
+        }
+        .history-content.show-all-times .history-time .time-full {
+            display: inline;
+        }
+        .history-sender {
+            font-size: 11px;
+            color: var(--md-on-surface-variant, #888);
+            align-self: flex-end;
+            margin-right: 34px;
         }
         .history-bubble-wrap {
             display: flex;
@@ -751,6 +888,7 @@
             max-width: 75%;
             word-break: break-word;
             line-height: 1.4;
+            cursor: pointer;
         }
         .history-item.local .history-text {
             background: var(--md-primary);
@@ -1289,6 +1427,521 @@
         .about-link-btn .material-symbols-outlined {
             font-size: 18px;
         }
+
+        /* ================= 消息通知弹窗样式（统一 MD3 风格） ================= */
+        #notify-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(4px);
+            z-index: 10002;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            padding: 18px;
+            box-sizing: border-box;
+        }
+        #notify-modal.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .notify-card {
+            background: var(--md-surface);
+            width: 100%;
+            max-width: 390px;
+            max-height: 82vh;
+            border: 2px solid var(--md-primary);
+            border-radius: 24px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 16px 44px rgba(0, 0, 0, 0.45);
+            transform: scale(0.92) translateY(18px);
+            transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        #notify-modal.show .notify-card {
+            transform: scale(1) translateY(0);
+        }
+        .notify-header {
+            background: var(--md-primary);
+            color: var(--md-on-primary);
+            padding: 14px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-shrink: 0;
+        }
+        .notify-header-left {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 16px;
+            font-weight: 900;
+        }
+        .notify-close {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(255, 255, 255, 0.18);
+            color: var(--md-on-primary);
+            font-size: 20px;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .notify-body {
+            padding: 16px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            color: var(--md-on-surface);
+        }
+        .notify-banner {
+            padding: 11px 13px;
+            border-radius: 14px;
+            background: var(--md-surface-container, var(--md-surface-container-lowest));
+            border: 1px solid var(--md-outline-variant);
+            font-size: 13px;
+            line-height: 1.5;
+            display: flex;
+            align-items: flex-start;
+            gap: 8px;
+        }
+        .notify-banner.is-ok {
+            border-color: var(--md-primary);
+        }
+        .notify-banner.is-err {
+            border-color: var(--md-error);
+            color: var(--md-error);
+        }
+        .notify-section-head {
+            font-size: 13px;
+            font-weight: 800;
+            color: var(--md-primary);
+            margin-top: 2px;
+        }
+        .notify-device-list {
+            background: var(--md-surface-container-lowest, #fff);
+            border: 1px solid var(--md-outline-variant);
+            border-radius: 16px;
+            padding: 4px 12px;
+            display: flex;
+            flex-direction: column;
+        }
+        .notify-device-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 10px 0;
+            border-bottom: 1px solid var(--md-outline-variant);
+        }
+        .notify-device-row:last-child {
+            border-bottom: none;
+        }
+        .notify-device-info {
+            min-width: 0;
+            flex: 1;
+        }
+        .notify-device-info.is-disabled {
+            opacity: 0.5;
+        }
+        .notify-device-name {
+            font-size: 13px;
+            font-weight: bold;
+            color: var(--md-on-surface);
+            word-break: break-all;
+        }
+        .notify-device-sub {
+            font-size: 11px;
+            color: var(--md-on-surface-variant);
+            margin-top: 3px;
+        }
+        .notify-device-btns {
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .notify-mini-btn {
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            background: transparent;
+            cursor: pointer;
+            border: 1px solid var(--md-primary);
+            color: var(--md-primary);
+        }
+        .notify-mini-btn.danger {
+            border-color: var(--md-error);
+            color: var(--md-error);
+        }
+        .notify-mini-btn.enable {
+            border-color: #2e7d32;
+            color: #4caf50;
+        }
+        .notify-diag-toggle {
+            background: none;
+            border: none;
+            color: var(--md-on-surface-variant);
+            opacity: 0.65;
+            font-size: 12px;
+            padding: 6px 4px 2px 4px;
+            cursor: pointer;
+            align-self: center;
+            touch-action: manipulation;
+        }
+        .notify-diag-box {
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            padding: 12px;
+            border-radius: 14px;
+            background: var(--md-surface-container, var(--md-surface-container-lowest));
+            border: 1px dashed var(--md-outline-variant);
+            font-size: 12px;
+        }
+        .notify-diag-box.open {
+            display: flex;
+        }
+        .notify-diag-pre {
+            margin: 0;
+            padding: 8px 10px;
+            border-radius: 10px;
+            background: rgba(0, 0, 0, 0.2);
+            color: var(--md-on-surface-variant);
+            font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 24vh;
+            overflow: auto;
+        }
+        .notify-diag-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .notify-diag-actions .btn {
+            height: 34px;
+            font-size: 12px;
+            padding: 0 12px;
+        }
+        .notify-footer {
+            padding: 12px 16px 16px 16px;
+            border-top: 1px solid var(--md-outline-variant);
+            background: var(--md-surface);
+            display: flex;
+            gap: 10px;
+            flex-shrink: 0;
+        }
+        .notify-footer .btn {
+            flex: 1;
+            height: 42px;
+            font-size: 14px;
+        }
+
+        /* ================= 修改音箱别名弹窗（统一 MD3 风格） ================= */
+        #speaker-alias-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(4px);
+            z-index: 10002;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            padding: 18px;
+            box-sizing: border-box;
+        }
+        #speaker-alias-modal.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .alias-card {
+            background: var(--md-surface);
+            width: 100%;
+            max-width: 360px;
+            border: 2px solid var(--md-primary);
+            border-radius: 24px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 16px 44px rgba(0, 0, 0, 0.45);
+            transform: scale(0.92) translateY(18px);
+            transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        #speaker-alias-modal.show .alias-card {
+            transform: scale(1) translateY(0);
+        }
+        .alias-body {
+            padding: 18px 16px 14px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .alias-orig-hint {
+            font-size: 12px;
+            color: var(--md-on-surface-variant);
+            line-height: 1.4;
+        }
+        .alias-input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 11px 14px;
+            font-size: 15px;
+            font-weight: bold;
+            border: 2px solid var(--md-outline-variant);
+            border-radius: 14px;
+            background: var(--md-surface-container-lowest);
+            color: var(--md-on-surface);
+            outline: none;
+            -webkit-user-select: auto;
+            user-select: auto;
+            touch-action: manipulation;
+        }
+        .alias-input:focus {
+            border-color: var(--md-primary);
+        }
+
+        /* ================= 历史定向标签 & 接收规则弹窗（统一 MD3 风格） ================= */
+        .history-target {
+            font-size: 11px;
+            color: var(--md-primary);
+            opacity: 0.9;
+            align-self: flex-start;
+            margin-left: 34px;
+        }
+        #rules-modal {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(4px);
+            z-index: 10002;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+            padding: 18px;
+            box-sizing: border-box;
+        }
+        #rules-modal.show {
+            opacity: 1;
+            pointer-events: auto;
+        }
+        .rules-card {
+            background: var(--md-surface);
+            width: 100%;
+            max-width: 390px;
+            max-height: 84vh;
+            border: 2px solid var(--md-primary);
+            border-radius: 24px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            box-shadow: 0 16px 44px rgba(0, 0, 0, 0.45);
+            transform: scale(0.92) translateY(18px);
+            transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        #rules-modal.show .rules-card {
+            transform: scale(1) translateY(0);
+        }
+        .rules-body {
+            padding: 14px 16px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            color: var(--md-on-surface);
+        }
+        .rule-mode-card {
+            background: var(--md-surface-container-lowest, #fff);
+            border: 2px solid var(--md-outline-variant);
+            border-radius: 16px;
+            padding: 11px 13px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            transition: border-color 0.2s, background-color 0.2s;
+        }
+        .rule-mode-card.active {
+            border-color: var(--md-primary);
+            background: var(--md-surface-container, var(--md-surface-container-lowest));
+        }
+        .rule-mode-card.disabled {
+            opacity: 0.52;
+        }
+        .rule-mode-head {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .rule-mode-head input[type="radio"] {
+            margin-top: 2px;
+            width: 18px;
+            height: 18px;
+            accent-color: var(--md-primary);
+            flex-shrink: 0;
+        }
+        .rule-mode-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: var(--md-on-surface);
+        }
+        .rule-mode-desc {
+            font-size: 11px;
+            color: var(--md-on-surface-variant);
+            margin-top: 2px;
+            line-height: 1.4;
+        }
+        .rule-mode-extra {
+            display: none;
+            flex-direction: column;
+            gap: 8px;
+            padding-top: 8px;
+            border-top: 1px dashed var(--md-outline-variant);
+        }
+        .rule-mode-card.active .rule-mode-extra {
+            display: flex;
+        }
+        .rule-sub-label {
+            font-size: 12px;
+            font-weight: bold;
+            color: var(--md-primary);
+        }
+        .rule-tags-wrap {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .rule-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 99px;
+            background: var(--md-primary);
+            color: var(--md-on-primary);
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .rule-tag button {
+            background: none;
+            border: none;
+            color: inherit;
+            font-size: 15px;
+            line-height: 1;
+            padding: 0 2px;
+            cursor: pointer;
+            opacity: 0.85;
+        }
+        .rule-add-row {
+            display: flex;
+            gap: 6px;
+        }
+        .rule-add-input {
+            flex: 1;
+            min-width: 0;
+            padding: 7px 10px;
+            font-size: 13px;
+            border: 1px solid var(--md-outline-variant);
+            border-radius: 10px;
+            background: var(--md-surface);
+            color: var(--md-on-surface);
+            outline: none;
+            -webkit-user-select: auto;
+            user-select: auto;
+            touch-action: manipulation;
+        }
+        .rule-add-input:focus {
+            border-color: var(--md-primary);
+        }
+        .rule-add-btn {
+            padding: 0 12px;
+            border-radius: 10px;
+            border: 1px solid var(--md-primary);
+            background: transparent;
+            color: var(--md-primary);
+            font-size: 12px;
+            font-weight: bold;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .rule-check-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .rule-check-row input[type="checkbox"] {
+            margin-top: 2px;
+            width: 18px;
+            height: 18px;
+            accent-color: var(--md-primary);
+            flex-shrink: 0;
+        }
+        .rule-switch-card {
+            background: var(--md-surface-container-lowest, #fff);
+            border: 1px solid var(--md-outline-variant);
+            border-radius: 16px;
+            padding: 11px 13px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .rule-alias-preview {
+            font-size: 11px;
+            color: var(--md-primary);
+            padding-left: 28px;
+            line-height: 1.45;
+        }
+        .rule-warn-tip {
+            font-size: 11px;
+            color: var(--md-error);
+            line-height: 1.4;
+        }
+
+        /* ================= iOS 弹窗防底层滚动穿透 ================= */
+        body.modal-open .remote-caller-app {
+            pointer-events: none;
+        }
+        #history-modal,
+        #shortcut-modal,
+        #notify-modal,
+        #speaker-alias-modal,
+        #rules-modal,
+        #about-modal,
+        #pwa-guide-modal {
+            overscroll-behavior: none;
+            touch-action: none;
+        }
+        .history-content,
+        .rules-body,
+        .notify-body,
+        .about-body,
+        .notify-diag-pre {
+            overscroll-behavior: contain;
+            -webkit-overflow-scrolling: touch;
+            touch-action: pan-y;
+        }
     </style>
 </head>
 <body>
@@ -1299,10 +1952,11 @@
             <div class="sound-wave right"></div>
 
             <!-- 卡通对话气泡 -->
-            <div id="bot-reply-widget">
-                <div class="bot-bubble">
+            <div id="bot-reply-widget" class="show">
+                <div class="bot-bubble is-empty">
                     <span id="bot-mouth-icon"></span>
                     <span id="bot-reply-text"></span>
+                    <div id="bot-reply-time"></div>
                 </div>
             </div>
 
@@ -1418,8 +2072,17 @@
     <div id="history-modal">
         <div class="history-card">
             <div class="history-header">
-                <span>对话历史记录</span>
-                <button class="close-history" id="close-history-btn">&times;</button>
+                <div class="history-title-group">
+                    <span class="history-main-title">对话历史</span>
+                    <span class="history-subtitle" id="history-subtitle">当前音箱</span>
+                </div>
+                <div class="history-header-actions">
+                    <button id="btn-history-time" type="button" class="history-time-btn" title="切换显示全部时间">
+                        <span class="material-symbols-outlined">schedule</span>
+                    </button>
+                    <button id="btn-history-scope" type="button" class="history-scope-btn">看全部</button>
+                    <button class="close-history" id="close-history-btn">&times;</button>
+                </div>
             </div>
             <div class="history-content" id="history-content"></div>
         </div>
@@ -1450,7 +2113,14 @@
                 <button class="shortcut-btn" id="btn-shortcut-notifications">
                     <div class="btn-left">
                         <span class="material-symbols-outlined">notifications_active</span>
-                        <span>开启消息通知</span>
+                        <span id="shortcut-notifications-label">开启消息通知</span>
+                    </div>
+                    <span class="material-symbols-outlined arrow">chevron_right</span>
+                </button>
+                <button class="shortcut-btn" id="btn-shortcut-rules">
+                    <div class="btn-left">
+                        <span class="material-symbols-outlined">tune</span>
+                        <span>接收规则</span>
                     </div>
                     <span class="material-symbols-outlined arrow">chevron_right</span>
                 </button>
@@ -1464,6 +2134,157 @@
                     </div>
                     <span class="material-symbols-outlined arrow">chevron_right</span>
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 消息通知弹窗 -->
+    <div id="notify-modal">
+        <div class="notify-card">
+            <div class="notify-header">
+                <div class="notify-header-left">
+                    <span class="material-symbols-outlined">notifications_active</span>
+                    <span>消息通知</span>
+                </div>
+                <button class="notify-close" id="btn-close-notify" aria-label="关闭">&times;</button>
+            </div>
+            <div class="notify-body">
+                <div class="notify-banner" id="notify-banner">正在检查通知状态…</div>
+                <div class="notify-section-head" id="notify-devices-title">已绑定的设备</div>
+                <div class="notify-device-list" id="notify-device-list">
+                    <div style="padding:10px 0; font-size:12px; color:var(--md-on-surface-variant);">加载中…</div>
+                </div>
+                <button type="button" class="notify-diag-toggle" id="btn-toggle-notify-diag">收不到通知？查看诊断信息 ▸</button>
+                <div class="notify-diag-box" id="notify-diag-box">
+                    <div style="font-weight:bold; color:var(--md-on-surface);">最近响应详情</div>
+                    <pre class="notify-diag-pre" id="notify-diag-json">暂无测试记录</pre>
+                    <div style="font-weight:bold; color:var(--md-on-surface);">本机推送事件记录</div>
+                    <pre class="notify-diag-pre" id="notify-diag-trace">展开后自动读取…</pre>
+                    <div class="notify-diag-actions">
+                        <button type="button" class="btn btn-outlined" id="btn-notify-local-test">本机通知测试</button>
+                        <button type="button" class="btn btn-outlined" id="btn-notify-copy-diag">复制诊断信息</button>
+                    </div>
+                </div>
+            </div>
+            <div class="notify-footer">
+                <button type="button" class="btn btn-filled" id="btn-notify-primary">开启本机通知</button>
+                <button type="button" class="btn btn-outlined" id="btn-notify-footer-close">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 修改音箱别名弹窗 -->
+    <div id="speaker-alias-modal">
+        <div class="alias-card">
+            <div class="notify-header">
+                <div class="notify-header-left">
+                    <span class="material-symbols-outlined">edit</span>
+                    <span>修改音箱别名</span>
+                </div>
+                <button class="notify-close" id="btn-close-speaker-alias" aria-label="关闭">&times;</button>
+            </div>
+            <div class="alias-body">
+                <div class="alias-orig-hint" id="speaker-alias-orig">米家原名：</div>
+                <input type="text" id="speaker-alias-input" class="alias-input" maxlength="24" placeholder="输入音箱别名…">
+            </div>
+            <div class="notify-footer">
+                <button type="button" class="btn btn-outlined" id="btn-speaker-alias-reset">恢复原名</button>
+                <button type="button" class="btn btn-filled" id="btn-speaker-alias-save">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 接收规则弹窗 -->
+    <div id="rules-modal">
+        <div class="rules-card">
+            <div class="notify-header">
+                <div class="notify-header-left">
+                    <span class="material-symbols-outlined">tune</span>
+                    <span>接收规则</span>
+                </div>
+                <button class="notify-close" id="btn-close-rules" aria-label="关闭">&times;</button>
+            </div>
+            <div class="rules-body">
+                <!-- 模式 1：全部接收 -->
+                <div class="rule-mode-card" id="rule-card-all">
+                    <label class="rule-mode-head">
+                        <input type="radio" name="reception_mode" value="all">
+                        <div>
+                            <div class="rule-mode-title">全部接收</div>
+                            <div class="rule-mode-desc">接收对小爱说的所有内容；前端打开且停留在当前音箱时自动回复「收到」。</div>
+                        </div>
+                    </label>
+                    <div class="rule-mode-extra">
+                        <label class="rule-check-row">
+                            <input type="checkbox" id="rule-ignore-back-home" checked>
+                            <div>
+                                <div class="rule-mode-title" style="font-size:13px;">自动忽略「退出」</div>
+                                <div class="rule-mode-desc">过滤触屏音箱播完原音后静默下发的退出指令。</div>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 模式 2：单句口令 -->
+                <div class="rule-mode-card" id="rule-card-keyword">
+                    <label class="rule-mode-head">
+                        <input type="radio" name="reception_mode" value="keyword">
+                        <div>
+                            <div class="rule-mode-title">单句口令</div>
+                            <div class="rule-mode-desc">仅接收以口令开头的话（如「发信息 晚上买水果」），未打开当前音箱界面时后端自动打断小爱。</div>
+                        </div>
+                    </label>
+                    <div class="rule-mode-extra">
+                        <div class="rule-sub-label">触发口令</div>
+                        <div class="rule-tags-wrap" id="rule-keyword-tags"></div>
+                        <div class="rule-add-row">
+                            <input type="text" id="rule-keyword-input" class="rule-add-input" maxlength="20" placeholder="输入新口令，如：传话">
+                            <button type="button" class="rule-add-btn" id="btn-add-keyword">添加</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 模式 3：连续对讲 -->
+                <div class="rule-mode-card" id="rule-card-intercom">
+                    <label class="rule-mode-head">
+                        <input type="radio" name="reception_mode" value="intercom">
+                        <div>
+                            <div class="rule-mode-title">连续对讲</div>
+                            <div class="rule-mode-desc">喊进入口令后持续接收每句话，未打开当前音箱界面时后端自动打断小爱，喊退出口令结束。</div>
+                        </div>
+                    </label>
+                    <div class="rule-mode-extra">
+                        <div class="rule-warn-tip" id="rule-intercom-tip" style="display:none;"></div>
+                        <div class="rule-sub-label">进入对讲口令</div>
+                        <div class="rule-tags-wrap" id="rule-enter-tags"></div>
+                        <div class="rule-add-row">
+                            <input type="text" id="rule-enter-input" class="rule-add-input" maxlength="20" placeholder="如：发信息">
+                            <button type="button" class="rule-add-btn" id="btn-add-enter">添加</button>
+                        </div>
+                        <div class="rule-sub-label" style="margin-top:4px;">退出对讲口令</div>
+                        <div class="rule-tags-wrap" id="rule-exit-tags"></div>
+                        <div class="rule-add-row">
+                            <input type="text" id="rule-exit-input" class="rule-add-input" maxlength="20" placeholder="如：退出对讲">
+                            <button type="button" class="rule-add-btn" id="btn-add-exit">添加</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 独立开关：按手机别名定向推送 -->
+                <div class="rule-switch-card">
+                    <label class="rule-check-row">
+                        <input type="checkbox" id="rule-targeted-push" checked>
+                        <div>
+                            <div class="rule-mode-title">按手机别名定向推送</div>
+                            <div class="rule-mode-desc">说出「给+手机别名」（如「发信息给爸爸 买牛奶」）时仅推送给该手机；未指定时推送全部手机。所有手机仍可在历史中查看。</div>
+                        </div>
+                    </label>
+                    <div class="rule-alias-preview" id="rule-alias-preview"></div>
+                </div>
+            </div>
+            <div class="notify-footer">
+                <button type="button" class="btn btn-outlined" id="btn-rules-cancel">取消</button>
+                <button type="button" class="btn btn-filled" id="btn-rules-save">保存规则</button>
             </div>
         </div>
     </div>
@@ -1588,7 +2409,7 @@
     </div>
 
     <script>
-        const APP_VERSION = '1.0.0';
+        const APP_VERSION = 'v1.2.0';
 
         // PWA 图标在 HTML 中直接声明为 PNG，避免 iOS 添加到主屏幕时读取 SVG 失败
         const INITIAL_SEARCH = window.location.search;
@@ -1658,136 +2479,6 @@
                 return data;
             }
 
-            // ====== 小爱音箱实时对话抓取、自动重连与日志兜底 ======
-            let wsConnection = null;
-            let isWsConnected = false;
-            let fallbackTimer = null;
-            let lastProcessedLog = "";
-            let wsReconnectTimer = null;
-            const MAX_CHAT_HISTORY = 20;
-            let chatHistory = [];
-            const historyMessageIds = new Set();
-
-            function showBotReply(text) {
-                if (!text) return;
-                document.getElementById('bot-reply-text').textContent = text;
-                document.getElementById('bot-reply-widget').classList.add('show');
-            }
-
-            function addHistory(type, text, id, timestamp) {
-                if (id && historyMessageIds.has(id)) return false;
-                if (id) historyMessageIds.add(id);
-                chatHistory.push({
-                    type,
-                    time: timestamp ? new Date(Number(timestamp)) : new Date(),
-                    text,
-                    id: id || ''
-                });
-                // 自动清理最早的记录，并同步去重集合，避免集合无限增长。
-                while (chatHistory.length > MAX_CHAT_HISTORY) {
-                    const removed = chatHistory.shift();
-                    if (removed && removed.id) historyMessageIds.delete(removed.id);
-                }
-                return true;
-            }
-
-            let lastInterruptTime = 0;
-            function interruptXiaoAi() {
-                if (!selectedDevice) return;
-                const now = Date.now();
-                if (now - lastInterruptTime < 2000) return;
-                lastInterruptTime = now;
-
-                // 后台静默发“。”打断小爱自说自话（不记录历史、不弹提示）
-                absoluteFetch('/api/v1/jsplugin/miot/mina/tts', 'POST', {
-                    account_id: selectedDevice.aid,
-                    device_id: selectedDevice.did,
-                    text: '。'
-                }).catch(() => {});
-            }
-
-            let isFirstFallbackPoll = true;
-            async function pollLogsFallback() {
-                if (isWsConnected) return;
-                try {
-                    const res = await absoluteFetch('/api/v1/jsplugin/miot-helper/logs');
-                    if (res && res.logs && res.logs.length > 0) {
-                        for (let i = res.logs.length - 1; i >= 0; i--) {
-                            const line = res.logs[i];
-                            const match = line.match(/"([^"]+)"\s*｜\s*小爱答:/);
-                            if (match) {
-                                if (line !== lastProcessedLog) {
-                                    const shouldInterrupt = !isFirstFallbackPoll;
-                                    lastProcessedLog = line;
-                                    addHistory('remote', match[1]);
-                                    showBotReply(match[1]);
-                                    if (shouldInterrupt) interruptXiaoAi();
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    isFirstFallbackPoll = false;
-                } catch (err) {
-                    console.warn("⚠️ 兜底日志轮询请求失败", err);
-                }
-            }
-
-            function startFallbackPolling() {
-                if (!fallbackTimer) {
-                    pollLogsFallback();
-                    fallbackTimer = setInterval(pollLogsFallback, 1000);
-                }
-            }
-
-            function stopFallbackPolling() {
-                if (fallbackTimer) {
-                    clearInterval(fallbackTimer);
-                    fallbackTimer = null;
-                }
-            }
-
-            function initConversationWS() {
-                const token = getAuthToken();
-                if (!token) return;
-
-                const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-                const wsUrl = `${wsProtocol}//${window.location.host}/api/v1/jsplugin/miot/conversation/ws?limit=50&access_token=${token}`;
-
-                if (wsConnection) wsConnection.close();
-                wsConnection = new WebSocket(wsUrl);
-
-                wsConnection.onopen = () => {
-                    isWsConnected = true;
-                    stopFallbackPolling();
-                };
-
-                wsConnection.onmessage = (event) => {
-                    try {
-                        const msg = JSON.parse(event.data);
-                        if (msg.type === 'message' && msg.data) {
-                            const { query, device_id } = msg.data;
-                            if (selectedDevice && selectedDevice.did !== device_id) return;
-                            if (query) {
-                                addHistory('remote', query, msg.data.id || `${msg.data.account_id}:${device_id}:${msg.data.timestamp}`, msg.data.timestamp);
-                                showBotReply(query);
-                                interruptXiaoAi();
-                            }
-                        }
-                    } catch (e) {}
-                };
-
-                wsConnection.onerror = () => {};
-
-                wsConnection.onclose = () => {
-                    isWsConnected = false;
-                    startFallbackPolling();
-                    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
-                    wsReconnectTimer = setTimeout(initConversationWS, 5000);
-                };
-            }
-            initConversationWS();
-
             // ====== 发声模式 ======
             let currentMode = isHttps ? (localStorage.getItem('remote_caller_mode') || 'voice') : 'tts';
             document.querySelectorAll('input[name="send_mode"]').forEach(radio => {
@@ -1804,7 +2495,7 @@
                 });
             });
 
-            // ====== 状态与 DOM 引用 ======
+            // ====== 状态与设备引用 ======
             let isRecording = false;
             let countdownTimer = null;
             let countdownValue = 0;
@@ -1816,36 +2507,365 @@
             let virtualCurrentIndex = 0;
             const CLONE_SETS = 7;
             let selectedDevice = null;
+            let scrollTimeout = null;
 
-            // 从 Caller 服务端补收消息：即使 PWA 关闭期间 Miot 收到消息，
-            // 页面重新打开后也会从 NAS 持久化记录中恢复，不依赖 Miot WebSocket 快照。
-            let intercomSyncBusy = false;
-            async function syncIntercomMessages() {
-                if (intercomSyncBusy) return;
-                intercomSyncBusy = true;
+            // ====== 本机身份识别（用于推送设备展示 & 历史记录区分手机） ======
+            const CLIENT_ID_KEY = 'remote_caller_client_id_v1';
+            const DEVICE_NAME_KEY = 'remote_caller_device_name_v1';
+
+            function detectOsInfo() {
+                const ua = navigator.userAgent || '';
+                if (/iPhone/i.test(ua)) return 'iPhone';
+                if (/iPad/i.test(ua)) return 'iPad';
+                if (/Android/i.test(ua)) return 'Android';
+                if (/Macintosh/i.test(ua)) return 'Mac';
+                if (/Windows/i.test(ua)) return 'Windows';
+                return '浏览器设备';
+            }
+
+            function getDefaultDeviceName() {
+                const ua = navigator.userAgent || '';
+                if (/iPhone/i.test(ua)) return 'iPhone';
+                if (/iPad/i.test(ua)) return 'iPad';
+                if (/Android/i.test(ua)) return 'Android';
+                if (/Macintosh/i.test(ua)) return 'Mac';
+                if (/Windows/i.test(ua)) return 'Windows';
+                return '我的设备';
+            }
+
+            let MY_CLIENT_ID = '';
+            try {
+                MY_CLIENT_ID = localStorage.getItem(CLIENT_ID_KEY) || '';
+                if (!MY_CLIENT_ID) {
+                    MY_CLIENT_ID = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+                    localStorage.setItem(CLIENT_ID_KEY, MY_CLIENT_ID);
+                }
+            } catch {
+                MY_CLIENT_ID = 'dev_temp';
+            }
+
+            function getMyDeviceName() {
                 try {
-                    let path = '/api/v1/jsplugin/remote-caller/messages?limit=20';
-                    if (selectedDevice && selectedDevice.did) {
-                        path += '&device_id=' + encodeURIComponent(selectedDevice.did);
-                    }
-                    const result = await absoluteFetch(path, 'GET');
-                    const messages = result && Array.isArray(result.data) ? result.data : [];
-                    let newest = null;
-                    for (const item of messages) {
-                        if (item && item.text && addHistory('remote', item.text, item.id, item.timestamp)) {
-                            if (!newest || Number(item.timestamp) > Number(newest.timestamp)) newest = item;
-                        }
-                    }
-                    if (newest) showBotReply(newest.text);
-                } catch (error) {
-                    // 页面尚未获得有效 token 或网络暂不可用时，下次轮询继续补收。
-                } finally {
-                    intercomSyncBusy = false;
+                    return (localStorage.getItem(DEVICE_NAME_KEY) || '').trim() || getDefaultDeviceName();
+                } catch {
+                    return getDefaultDeviceName();
                 }
             }
-            setTimeout(syncIntercomMessages, 800);
-            setInterval(syncIntercomMessages, 5000);
-            let scrollTimeout = null;
+
+            function setMyDeviceName(name) {
+                const clean = String(name || '').trim().slice(0, 24);
+                try {
+                    if (clean) localStorage.setItem(DEVICE_NAME_KEY, clean);
+                } catch {}
+            }
+
+            let pushDevicesCache = [];
+            const pushDevicesByClientId = new Map();
+
+            async function fetchPushDevices() {
+                try {
+                    const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/devices', 'GET');
+                    const list = Array.isArray(res?.data) ? res.data : [];
+                    pushDevicesCache = list;
+                    pushDevicesByClientId.clear();
+                    for (const d of list) {
+                        if (d && d.clientId) pushDevicesByClientId.set(String(d.clientId), d);
+                    }
+                    return list;
+                } catch {
+                    return pushDevicesCache;
+                }
+            }
+
+            // ====== 音箱别名（后端同步：主界面 / 历史 / 推送统一生效） ======
+            let speakerAliases = {};
+
+            function getSpeakerLabel(deviceId, fallbackName = '') {
+                const did = String(deviceId || '');
+                if (did && speakerAliases[did]) return speakerAliases[did];
+                const found = originalDevices.find(d => String(d.did) === did);
+                return found?.name || fallbackName || (did ? `音箱(${did.slice(-6)})` : '小爱音箱');
+            }
+
+            function refreshSpeakerLabelsInDOM() {
+                const listEl = document.getElementById('device-list');
+                if (!listEl) return;
+                listEl.querySelectorAll('.speaker-item').forEach(card => {
+                    const did = card.dataset.did;
+                    const textEl = card.querySelector('.name-text');
+                    if (did && textEl) {
+                        const dev = originalDevices.find(d => String(d.did) === did);
+                        textEl.textContent = getSpeakerLabel(did, dev?.name || '');
+                    }
+                });
+            }
+
+            async function fetchSpeakerAliases() {
+                try {
+                    const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/speaker-aliases', 'GET');
+                    if (res && res.success && res.data && typeof res.data === 'object') {
+                        speakerAliases = res.data;
+                        refreshSpeakerLabelsInDOM();
+                    }
+                } catch {}
+            }
+
+            // ====== 分音箱对话状态、统一历史同步（1 秒轻量轮询 + 前台在线上报 + 自动回「收到」） ======
+            let historyScope = 'device'; // 'device' | 'all'
+            let currentRuleMode = 'all'; // 'all' | 'keyword' | 'intercom'
+            let hasInitializedHistory = false;
+            const lastSeenRemoteTsByDevice = {};
+
+            const remoteByDevice = new Map();
+            const sentByDevice = new Map();
+
+            function normalizeTs(rawTs) {
+                const n = Number(rawTs);
+                if (!Number.isFinite(n) || n <= 0) return Date.now();
+                return n < 1e12 ? n * 1000 : n;
+            }
+
+            function getDeviceMap(bucket, deviceId) {
+                const key = String(deviceId || '');
+                if (!bucket.has(key)) bucket.set(key, new Map());
+                return bucket.get(key);
+            }
+
+            function formatBubbleTime(ts) {
+                const target = Number(ts);
+                if (!target) return '';
+                const now = Date.now();
+                const d = new Date(target);
+                const cur = new Date(now);
+                const isSameDay = d.getFullYear() === cur.getFullYear()
+                    && d.getMonth() === cur.getMonth()
+                    && d.getDate() === cur.getDate();
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mm = String(d.getMinutes()).padStart(2, '0');
+                if (!isSameDay) {
+                    const m = String(d.getMonth() + 1).padStart(2, '0');
+                    const day = String(d.getDate()).padStart(2, '0');
+                    return `${m}/${day} ${hh}:${mm}`;
+                }
+                if (now - target > 10 * 60 * 1000) {
+                    return `${hh}:${mm}`;
+                }
+                return '';
+            }
+
+            function showEmptyBotReply() {
+                const widget = document.getElementById('bot-reply-widget');
+                const bubble = widget.querySelector('.bot-bubble');
+                document.getElementById('bot-reply-text').textContent = '';
+                document.getElementById('bot-reply-time').textContent = '';
+                bubble.classList.add('is-empty');
+                widget.classList.add('show');
+            }
+
+            function showBotReply(text, timestamp) {
+                if (!text) {
+                    showEmptyBotReply();
+                    return;
+                }
+                const widget = document.getElementById('bot-reply-widget');
+                const bubble = widget.querySelector('.bot-bubble');
+                document.getElementById('bot-reply-text').textContent = text;
+                document.getElementById('bot-reply-time').textContent = formatBubbleTime(timestamp);
+                bubble.classList.remove('is-empty');
+                widget.classList.add('show');
+            }
+
+            function refreshBubbleForSelectedDevice() {
+                const dev = selectedDevice || (originalDevices[currentDeviceIndex] || null);
+                if (!dev || !dev.did) {
+                    showEmptyBotReply();
+                    return;
+                }
+                const did = String(dev.did);
+                const list = Array.from(getDeviceMap(remoteByDevice, did).values())
+                    .sort((a, b) => a.timestamp - b.timestamp);
+                const latest = list[list.length - 1];
+                if (!latest) {
+                    showEmptyBotReply();
+                    return;
+                }
+                showBotReply(latest.text, latest.timestamp);
+            }
+
+            function ingestSentMessage(raw) {
+                if (!raw) return;
+                const text = String(raw.text || '').trim();
+                const deviceId = String(raw.device_id || '').trim();
+                if (!text || !deviceId) return;
+                const ts = normalizeTs(raw.timestamp);
+                const id = String(raw.id || `sent_${ts}_${text.slice(0, 8)}`);
+                const map = getDeviceMap(sentByDevice, deviceId);
+                if (!map.has(id)) {
+                    map.set(id, {
+                        id,
+                        type: 'local',
+                        timestamp: ts,
+                        device_id: deviceId,
+                        device_name: String(raw.device_name || '').trim(),
+                        sender_id: String(raw.sender_id || '').trim(),
+                        sender_name: String(raw.sender_name || '').trim(),
+                        text
+                    });
+                }
+            }
+
+            async function recordSentToBackend(text, mode) {
+                const dev = selectedDevice;
+                if (!dev || !dev.did || !text) return;
+                const entry = {
+                    id: `sent_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                    timestamp: Date.now(),
+                    account_id: dev.aid || '',
+                    device_id: String(dev.did),
+                    device_name: dev.name || '',
+                    sender_id: MY_CLIENT_ID,
+                    sender_name: getMyDeviceName(),
+                    mode,
+                    text
+                };
+                ingestSentMessage(entry);
+                try {
+                    await absoluteFetch('/api/v1/jsplugin/remote-caller/sent-history', 'POST', entry);
+                } catch {}
+            }
+
+            // 向后端上报当前页面是否在前台及停留的音箱（切换音箱 / 锁屏切后台时即时同步）
+            let lastReportedPresenceDid = null;
+            function reportPresence(force = false) {
+                const activeDid = (document.visibilityState === 'visible' && selectedDevice && selectedDevice.did)
+                    ? String(selectedDevice.did)
+                    : '';
+                if (!force && activeDid === lastReportedPresenceDid) return;
+                lastReportedPresenceDid = activeDid;
+                const headers = { 'Content-Type': 'application/json' };
+                const token = getAuthToken();
+                if (token) headers['Authorization'] = 'Bearer ' + token;
+                fetch('/api/v1/jsplugin/remote-caller/presence', {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify({ client_id: MY_CLIENT_ID, device_id: activeDid }),
+                    keepalive: true
+                }).catch(() => {});
+            }
+
+            // 前端页面打开且停留在当前音箱时，自动回复「收到」（直接调用 TTS，不写入历史记录）
+            let lastAckTime = 0;
+            function sendAutoAck(deviceId) {
+                const dev = originalDevices.find(d => String(d.did) === String(deviceId)) || selectedDevice;
+                if (!dev || !dev.aid || !dev.did) return;
+                const now = Date.now();
+                if (now - lastAckTime < 2000) return;
+                lastAckTime = now;
+
+                absoluteFetch('/api/v1/jsplugin/miot/mina/tts', 'POST', {
+                    account_id: dev.aid,
+                    device_id: dev.did,
+                    text: '收到'
+                }).catch(() => {});
+            }
+
+            let chatHistoryBusy = false;
+            async function fetchChatHistory() {
+                if (chatHistoryBusy) return;
+                chatHistoryBusy = true;
+                try {
+                    const visibleNow = document.visibilityState === 'visible';
+                    const queryActiveDid = (visibleNow && selectedDevice && selectedDevice.did)
+                        ? String(selectedDevice.did)
+                        : '';
+                    lastReportedPresenceDid = queryActiveDid;
+                    const qs = `?client_id=${encodeURIComponent(MY_CLIENT_ID)}&active_device_id=${encodeURIComponent(queryActiveDid)}`;
+                    const res = await absoluteFetch(`/api/v1/jsplugin/remote-caller/history${qs}`, 'GET');
+                    const rows = Array.isArray(res?.data) ? res.data : [];
+
+                    const prevMaxByDev = { ...lastSeenRemoteTsByDevice };
+                    const newlyArrivedForSelected = [];
+                    const selectedDid = (document.visibilityState === 'visible' && selectedDevice && selectedDevice.did)
+                        ? String(selectedDevice.did)
+                        : '';
+
+                    for (const row of rows) {
+                        if (!row || !row.text || !row.device_id) continue;
+                        const did = String(row.device_id);
+                        const ts = normalizeTs(row.timestamp);
+                        const id = String(row.id || `${row.type}_${did}_${ts}`);
+
+                        if (row.type === 'local') {
+                            ingestSentMessage(row);
+                        } else {
+                            const map = getDeviceMap(remoteByDevice, did);
+                            if (!map.has(id)) {
+                                map.set(id, {
+                                    id,
+                                    type: 'remote',
+                                    timestamp: ts,
+                                    device_id: did,
+                                    device_name: String(row.device_name || '').trim(),
+                                    target_alias: String(row.target_alias || '').trim(),
+                                    text: String(row.text || '').trim()
+                                });
+                            }
+                            if (ts > (lastSeenRemoteTsByDevice[did] || 0)) {
+                                lastSeenRemoteTsByDevice[did] = ts;
+                            }
+                            if (
+                                hasInitializedHistory &&
+                                selectedDid &&
+                                did === selectedDid &&
+                                ts > (prevMaxByDev[did] || 0) &&
+                                (Date.now() - ts <= 30000)
+                            ) {
+                                newlyArrivedForSelected.push(did);
+                            }
+                        }
+                    }
+
+                    hasInitializedHistory = true;
+                    refreshBubbleForSelectedDevice();
+
+                    // 三种接收规则统一：只要页面在前台且当前音箱收到新消息弹出对话框，自动播报「收到」（不进历史）
+                    if (newlyArrivedForSelected.length > 0 && selectedDid && document.visibilityState === 'visible') {
+                        sendAutoAck(selectedDid);
+                    }
+                } catch {} finally {
+                    chatHistoryBusy = false;
+                }
+            }
+
+            function syncOnForeground() {
+                reportPresence(true);
+                fetchChatHistory();
+                fetchPushDevices();
+                fetchSpeakerAliases();
+            }
+
+            fetchChatHistory();
+            fetchPushDevices();
+            fetchSpeakerAliases();
+
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    syncOnForeground();
+                } else {
+                    reportPresence(true);
+                }
+            });
+            window.addEventListener('focus', syncOnForeground);
+            window.addEventListener('pageshow', syncOnForeground);
+            window.addEventListener('pagehide', () => reportPresence(true));
+
+            // 前台停留时每 1 秒拉一次自己 NAS 内存缓存并保活当前音箱在线状态
+            setInterval(() => {
+                if (document.visibilityState === 'visible') {
+                    fetchChatHistory();
+                }
+            }, 1000);
+
             let isProgrammaticScroll = false;
 
             let recordedBlob = null;
@@ -2043,10 +3063,22 @@
                     const isOnline = device.presence === 'online';
                     const btn = document.createElement('div');
                     btn.className = `speaker-item ${isOnline ? '' : 'offline'}`;
-                    btn.innerHTML = `
-                        <div class="name-label">${device.name}</div>
-                        ${!isOnline ? '<div class="offline-badge">离线</div>' : ''}
-                    `;
+                    btn.dataset.did = String(device.did);
+
+                    const label = document.createElement('div');
+                    label.className = 'name-label';
+                    const nameText = document.createElement('span');
+                    nameText.className = 'name-text';
+                    nameText.textContent = getSpeakerLabel(device.did, device.name);
+                    label.appendChild(nameText);
+                    btn.appendChild(label);
+
+                    if (!isOnline) {
+                        const badge = document.createElement('div');
+                        badge.className = 'offline-badge';
+                        badge.textContent = '离线';
+                        btn.appendChild(badge);
+                    }
                     deviceList.appendChild(btn);
                 });
 
@@ -2054,12 +3086,85 @@
                     ? Math.floor(CLONE_SETS / 2) * originalDevices.length + currentDeviceIndex
                     : 0;
 
-                // 等浏览器完成布局后再瞬移到上次保存的音箱，并加锁防止 scroll 事件误覆盖
                 lockProgrammaticScroll(400);
                 requestAnimationFrame(() => {
                     updateCarouselSelection(true, false, false);
                 });
             }
+
+            // 统一风格音箱别名弹窗
+            const speakerAliasModal = document.getElementById('speaker-alias-modal');
+            const speakerAliasOrig = document.getElementById('speaker-alias-orig');
+            const speakerAliasInput = document.getElementById('speaker-alias-input');
+            const btnSpeakerAliasReset = document.getElementById('btn-speaker-alias-reset');
+            const btnSpeakerAliasSave = document.getElementById('btn-speaker-alias-save');
+            let editingSpeakerDev = null;
+
+            function closeSpeakerAliasModal() {
+                speakerAliasModal.classList.remove('show');
+                speakerAliasInput.blur();
+                editingSpeakerDev = null;
+            }
+
+            function openSpeakerAliasModal(dev) {
+                editingSpeakerDev = dev;
+                const did = String(dev.did);
+                speakerAliasOrig.textContent = `米家原名：${dev.name}`;
+                speakerAliasInput.value = speakerAliases[did] || dev.name;
+                speakerAliasModal.classList.add('show');
+                speakerAliasInput.focus();
+            }
+
+            async function submitSpeakerAlias(aliasValue) {
+                if (!editingSpeakerDev || !editingSpeakerDev.did) return;
+                const dev = editingSpeakerDev;
+                const did = String(dev.did);
+                const clean = String(aliasValue || '').trim().slice(0, 24);
+                const aliasToSave = clean === dev.name ? '' : clean;
+
+                btnSpeakerAliasSave.disabled = true;
+                btnSpeakerAliasReset.disabled = true;
+                try {
+                    const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/speaker-aliases', 'POST', {
+                        device_id: did,
+                        alias: aliasToSave
+                    });
+                    if (res && res.success) {
+                        speakerAliases = res.data || {};
+                        refreshSpeakerLabelsInDOM();
+                        if (historyModal.classList.contains('show')) renderHistory();
+                        closeSpeakerAliasModal();
+                        announce(aliasToSave ? `音箱别名已设为「${aliasToSave}」` : '已恢复音箱原名');
+                    }
+                } catch (err) {
+                    alert('修改音箱别名失败：' + (err?.payload?.error || err?.message || '未知错误'));
+                } finally {
+                    btnSpeakerAliasSave.disabled = false;
+                    btnSpeakerAliasReset.disabled = false;
+                }
+            }
+
+            document.getElementById('btn-close-speaker-alias').addEventListener('click', closeSpeakerAliasModal);
+            speakerAliasModal.addEventListener('click', (e) => {
+                if (e.target === speakerAliasModal) closeSpeakerAliasModal();
+            });
+            btnSpeakerAliasReset.addEventListener('click', () => submitSpeakerAlias(''));
+            btnSpeakerAliasSave.addEventListener('click', () => submitSpeakerAlias(speakerAliasInput.value));
+            speakerAliasInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') submitSpeakerAlias(speakerAliasInput.value);
+            });
+
+            // 点击当前居中音箱的名字胶囊打开修改别名弹窗
+            deviceList.addEventListener('click', (e) => {
+                const label = e.target.closest('.name-label');
+                if (!label) return;
+                const card = label.closest('.speaker-item');
+                if (!card || !card.classList.contains('center') || isProgrammaticScroll) return;
+
+                const dev = originalDevices[currentDeviceIndex];
+                if (!dev || !dev.did) return;
+                openSpeakerAliasModal(dev);
+            });
 
             function updateCarouselSelection(doScroll = true, smooth = true, saveToStorage = false) {
                 const items = deviceList.querySelectorAll('.speaker-item');
@@ -2068,6 +3173,8 @@
                         item.classList.add('center');
                         const dev = originalDevices[idx % originalDevices.length];
                         selectedDevice = dev.presence === 'online' ? dev : null;
+                        refreshBubbleForSelectedDevice();
+                        reportPresence();
 
                         if (dev.volume !== undefined) {
                             volumeSlider.value = dev.volume;
@@ -2133,7 +3240,10 @@
 
             async function loadDevices() {
                 try {
-                    const res = await absoluteFetch('/api/v1/jsplugin/miot/mina/devices');
+                    const [res] = await Promise.all([
+                        absoluteFetch('/api/v1/jsplugin/miot/mina/devices'),
+                        fetchSpeakerAliases()
+                    ]);
                     if (res && res.success && res.data) {
                         originalDevices = [];
                         res.data.forEach(account => {
@@ -2301,7 +3411,7 @@
                 if (currentMode === 'tts') {
                     const text = ttsInput.value.trim();
                     if (!text) return;
-                    addHistory('local', text);
+                    recordSentToBackend(text, 'tts');
                     try {
                         await absoluteFetch('/api/v1/jsplugin/miot/mina/tts', 'POST', {
                             account_id: selectedDevice.aid,
@@ -2315,7 +3425,7 @@
                 } else {
                     if (!recordedBlob) return announce("未录制声音");
                     const text = ttsInput.value.trim() || "🎤 [语音指令]";
-                    addHistory('local', text);
+                    recordSentToBackend(text, 'voice');
                     announce("音频处理中，请稍候...");
 
                     const reader = new FileReader();
@@ -2388,36 +3498,185 @@
                 }
             });
 
-            // ====== 历史记录弹窗 ======
+            // ====== 历史记录弹窗（方案 B：微信式精简时间 + 音箱分组 + 多手机与定向标签） ======
             const historyModal = document.getElementById('history-modal');
             const historyContent = document.getElementById('history-content');
+            const historySubtitle = document.getElementById('history-subtitle');
+            const btnHistoryScope = document.getElementById('btn-history-scope');
+            const btnHistoryTime = document.getElementById('btn-history-time');
+            const TIME_COLLAPSE_GAP_MS = 3 * 60 * 1000;
+            let showAllHistoryTimes = false;
 
-            document.querySelector('.bot-bubble').addEventListener('click', () => {
+            function getSenderLabel(senderId, fallbackName = '') {
+                if (senderId && pushDevicesByClientId.has(String(senderId))) {
+                    const liveName = pushDevicesByClientId.get(String(senderId))?.deviceName;
+                    if (liveName) return liveName;
+                }
+                return fallbackName || '另一台设备';
+            }
+
+            function isDifferentDay(ts1, ts2) {
+                const d1 = new Date(ts1), d2 = new Date(ts2);
+                return d1.getFullYear() !== d2.getFullYear()
+                    || d1.getMonth() !== d2.getMonth()
+                    || d1.getDate() !== d2.getDate();
+            }
+
+            function formatHistoryTime(ts, withSeconds = false) {
+                const d = new Date(Number(ts) || Date.now());
+                const now = new Date();
+                const hh = String(d.getHours()).padStart(2, '0');
+                const mm = String(d.getMinutes()).padStart(2, '0');
+                const ss = String(d.getSeconds()).padStart(2, '0');
+                const timeStr = withSeconds ? `${hh}:${mm}:${ss}` : `${hh}:${mm}`;
+                const isSameDay = d.getFullYear() === now.getFullYear()
+                    && d.getMonth() === now.getMonth()
+                    && d.getDate() === now.getDate();
+                if (isSameDay) return timeStr;
+                const m = String(d.getMonth() + 1).padStart(2, '0');
+                const day = String(d.getDate()).padStart(2, '0');
+                return `${m}/${day} ${timeStr}`;
+            }
+
+            function syncHistoryTimeToggleUI() {
+                historyContent.classList.toggle('show-all-times', showAllHistoryTimes);
+                btnHistoryTime.classList.toggle('active', showAllHistoryTimes);
+            }
+
+            function toggleAllHistoryTimes() {
+                showAllHistoryTimes = !showAllHistoryTimes;
+                syncHistoryTimeToggleUI();
+            }
+
+            async function openHistoryModal(forceScope = null) {
+                if (forceScope) historyScope = forceScope;
+                showAllHistoryTimes = false;
+                syncHistoryTimeToggleUI();
                 renderHistory();
                 historyModal.classList.add('show');
-            });
+                try {
+                    await Promise.all([
+                        fetchChatHistory(),
+                        fetchPushDevices(),
+                        fetchSpeakerAliases()
+                    ]);
+                    if (historyModal.classList.contains('show')) {
+                        renderHistory();
+                    }
+                } catch {}
+            }
+
+            document.querySelector('.bot-bubble').addEventListener('click', () => openHistoryModal('device'));
             document.getElementById('close-history-btn').addEventListener('click', () => {
                 historyModal.classList.remove('show');
+            });
+            historyModal.addEventListener('click', (e) => {
+                if (e.target === historyModal) historyModal.classList.remove('show');
+            });
+            btnHistoryScope.addEventListener('click', () => {
+                historyScope = historyScope === 'device' ? 'all' : 'device';
+                renderHistory();
+            });
+            btnHistoryTime.addEventListener('click', toggleAllHistoryTimes);
+            historyContent.addEventListener('click', (e) => {
+                if (e.target.closest('.history-time') || e.target.closest('.history-text')) {
+                    toggleAllHistoryTimes();
+                }
             });
 
             function renderHistory() {
                 historyContent.innerHTML = '';
-                if (chatHistory.length === 0) {
+                syncHistoryTimeToggleUI();
+                const activeDev = selectedDevice || (originalDevices[currentDeviceIndex] || null);
+                const activeDid = activeDev ? String(activeDev.did) : '';
+                const activeName = activeDev ? getSpeakerLabel(activeDid, activeDev.name) : '当前音箱';
+
+                if (historyScope === 'all') {
+                    historySubtitle.textContent = '全部音箱';
+                    btnHistoryScope.textContent = '看当前';
+                } else {
+                    historySubtitle.textContent = activeName;
+                    btnHistoryScope.textContent = '看全部';
+                }
+
+                const merged = [];
+                const collectFromBucket = (bucket) => {
+                    for (const [did, map] of bucket.entries()) {
+                        if (historyScope === 'device' && activeDid && String(did) !== activeDid) continue;
+                        for (const item of map.values()) {
+                            merged.push(item);
+                        }
+                    }
+                };
+                collectFromBucket(remoteByDevice);
+                collectFromBucket(sentByDevice);
+
+                merged.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+                const recent = merged.slice(-80);
+
+                if (recent.length === 0) {
                     historyContent.innerHTML = '<div style="text-align:center; color:#999; margin-top:20px;">暂无对话记录</div>';
                     return;
                 }
-                chatHistory.forEach(item => {
-                    const timeStr = item.time.toLocaleTimeString('zh-CN', { hour12: false });
+
+                let lastSpeakerKey = '';
+                let lastShownTime = 0;
+
+                recent.forEach(item => {
+                    const speakerKey = String(item.device_id || '');
+                    const ts = Number(item.timestamp) || Date.now();
+
+                    if (historyScope === 'all' && speakerKey !== lastSpeakerKey) {
+                        lastSpeakerKey = speakerKey;
+                        lastShownTime = 0;
+                        const divider = document.createElement('div');
+                        divider.className = 'history-speaker-divider';
+                        const span = document.createElement('span');
+                        span.textContent = getSpeakerLabel(speakerKey, item.device_name);
+                        divider.appendChild(span);
+                        historyContent.appendChild(divider);
+                    }
+
+                    const isMilestone = !lastShownTime
+                        || (ts - lastShownTime >= TIME_COLLAPSE_GAP_MS)
+                        || isDifferentDay(lastShownTime, ts);
+                    if (isMilestone) lastShownTime = ts;
+
                     const iconHtml = item.type === 'local' ? SVG_MIC : SVG_AVATAR;
                     const div = document.createElement('div');
                     div.className = `history-item ${item.type}`;
-                    div.innerHTML = `
-                        <div class="history-time">${timeStr}</div>
-                        <div class="history-bubble-wrap">
-                            <div class="history-icon">${iconHtml}</div>
-                            <div class="history-text">${item.text}</div>
-                        </div>
-                    `;
+
+                    const timeEl = document.createElement('div');
+                    timeEl.className = isMilestone ? 'history-time is-milestone' : 'history-time';
+                    const shortSpan = document.createElement('span');
+                    shortSpan.className = 'time-short';
+                    shortSpan.textContent = formatHistoryTime(ts, false);
+                    const fullSpan = document.createElement('span');
+                    fullSpan.className = 'time-full';
+                    fullSpan.textContent = formatHistoryTime(ts, true);
+                    timeEl.append(shortSpan, fullSpan);
+                    div.appendChild(timeEl);
+
+                    if (item.type === 'local' && item.sender_id && item.sender_id !== MY_CLIENT_ID) {
+                        const senderEl = document.createElement('div');
+                        senderEl.className = 'history-sender';
+                        senderEl.textContent = `📱 ${getSenderLabel(item.sender_id, item.sender_name)}`;
+                        div.appendChild(senderEl);
+                    }
+
+                    if (item.type === 'remote' && item.target_alias) {
+                        const targetEl = document.createElement('div');
+                        targetEl.className = 'history-target';
+                        targetEl.textContent = `🎯 仅推送给 ${item.target_alias}`;
+                        div.appendChild(targetEl);
+                    }
+
+                    const bubbleWrap = document.createElement('div');
+                    bubbleWrap.className = 'history-bubble-wrap';
+                    bubbleWrap.innerHTML = `<div class="history-icon">${iconHtml}</div><div class="history-text"></div>`;
+                    bubbleWrap.querySelector('.history-text').textContent = item.text;
+                    div.appendChild(bubbleWrap);
+
                     historyContent.appendChild(div);
                 });
                 setTimeout(() => { historyContent.scrollTop = historyContent.scrollHeight; }, 10);
@@ -2460,8 +3719,190 @@
 
             document.getElementById('btn-shortcut-history').addEventListener('click', () => {
                 closeShortcutMenu();
-                renderHistory();
-                historyModal.classList.add('show');
+                openHistoryModal('device');
+            });
+
+            // ====== 接收规则弹窗 ======
+            const rulesModal = document.getElementById('rules-modal');
+            const ruleCardAll = document.getElementById('rule-card-all');
+            const ruleCardKeyword = document.getElementById('rule-card-keyword');
+            const ruleCardIntercom = document.getElementById('rule-card-intercom');
+            const ruleIgnoreBackHome = document.getElementById('rule-ignore-back-home');
+            const ruleTargetedPush = document.getElementById('rule-targeted-push');
+            const ruleAliasPreview = document.getElementById('rule-alias-preview');
+            const ruleIntercomTip = document.getElementById('rule-intercom-tip');
+            const ruleKeywordTags = document.getElementById('rule-keyword-tags');
+            const ruleEnterTags = document.getElementById('rule-enter-tags');
+            const ruleExitTags = document.getElementById('rule-exit-tags');
+            const ruleKeywordInput = document.getElementById('rule-keyword-input');
+            const ruleEnterInput = document.getElementById('rule-enter-input');
+            const ruleExitInput = document.getElementById('rule-exit-input');
+            const btnRulesSave = document.getElementById('btn-rules-save');
+
+            let rulesDraft = {
+                mode: 'all',
+                ignore_back_home: true,
+                keyword_prefixes: ['发信息', '传话'],
+                intercom_enter_keywords: ['发信息'],
+                intercom_exit_keywords: ['退出对讲'],
+                targeted_push: true
+            };
+            let miotIntercomMeta = { supported: true, global_enabled: true };
+
+            function renderRuleModeCards() {
+                document.querySelectorAll('input[name="reception_mode"]').forEach(r => {
+                    r.checked = (r.value === rulesDraft.mode);
+                    if (r.value === 'intercom') {
+                        r.disabled = !miotIntercomMeta.supported;
+                    }
+                });
+                ruleCardAll.classList.toggle('active', rulesDraft.mode === 'all');
+                ruleCardKeyword.classList.toggle('active', rulesDraft.mode === 'keyword');
+                ruleCardIntercom.classList.toggle('active', rulesDraft.mode === 'intercom');
+                ruleCardIntercom.classList.toggle('disabled', !miotIntercomMeta.supported);
+
+                if (!miotIntercomMeta.supported) {
+                    ruleIntercomTip.style.display = 'block';
+                    ruleIntercomTip.textContent = '当前智能音箱插件暂不支持连续对讲指令，请先升级或使用「单句口令」模式。';
+                } else if (!miotIntercomMeta.global_enabled) {
+                    ruleIntercomTip.style.display = 'block';
+                    ruleIntercomTip.textContent = '提示：请确认智能音箱插件中「语音指令」总开关已开启，否则连续对讲不会触发。';
+                } else {
+                    ruleIntercomTip.style.display = 'none';
+                }
+            }
+
+            function renderTagGroup(container, list) {
+                container.innerHTML = '';
+                list.forEach((kw, idx) => {
+                    const chip = document.createElement('span');
+                    chip.className = 'rule-tag';
+                    const txt = document.createElement('span');
+                    txt.textContent = kw;
+                    const del = document.createElement('button');
+                    del.type = 'button';
+                    del.textContent = '×';
+                    del.addEventListener('click', () => {
+                        if (list.length <= 1) {
+                            announce('至少保留 1 个口令');
+                            return;
+                        }
+                        list.splice(idx, 1);
+                        renderTagGroup(container, list);
+                    });
+                    chip.append(txt, del);
+                    container.appendChild(chip);
+                });
+            }
+
+            function bindTagAdd(inputEl, btnEl, getList, containerEl) {
+                const add = () => {
+                    const val = inputEl.value.trim().slice(0, 20);
+                    if (!val) return;
+                    const list = getList();
+                    if (!list.includes(val)) {
+                        list.push(val);
+                        renderTagGroup(containerEl, list);
+                    }
+                    inputEl.value = '';
+                };
+                btnEl.addEventListener('click', add);
+                inputEl.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        add();
+                    }
+                });
+            }
+
+            bindTagAdd(ruleKeywordInput, document.getElementById('btn-add-keyword'), () => rulesDraft.keyword_prefixes, ruleKeywordTags);
+            bindTagAdd(ruleEnterInput, document.getElementById('btn-add-enter'), () => rulesDraft.intercom_enter_keywords, ruleEnterTags);
+            bindTagAdd(ruleExitInput, document.getElementById('btn-add-exit'), () => rulesDraft.intercom_exit_keywords, ruleExitTags);
+
+            document.querySelectorAll('input[name="reception_mode"]').forEach(radio => {
+                radio.addEventListener('change', (e) => {
+                    if (e.target.value === 'intercom' && !miotIntercomMeta.supported) return;
+                    rulesDraft.mode = e.target.value;
+                    renderRuleModeCards();
+                });
+            });
+
+            function closeRulesModal() {
+                rulesModal.classList.remove('show');
+            }
+
+            async function openRulesModal() {
+                rulesModal.classList.add('show');
+                ruleAliasPreview.textContent = '正在加载已绑定手机别名…';
+                try {
+                    const [rulesRes, devices] = await Promise.all([
+                        absoluteFetch('/api/v1/jsplugin/remote-caller/rules', 'GET'),
+                        fetchPushDevices()
+                    ]);
+                    if (rulesRes && rulesRes.success && rulesRes.data) {
+                        rulesDraft = {
+                            mode: rulesRes.data.mode || 'all',
+                            ignore_back_home: rulesRes.data.ignore_back_home !== false,
+                            keyword_prefixes: [...(rulesRes.data.keyword_prefixes || ['发信息', '传话'])],
+                            intercom_enter_keywords: [...(rulesRes.data.intercom_enter_keywords || ['发信息'])],
+                            intercom_exit_keywords: [...(rulesRes.data.intercom_exit_keywords || ['退出对讲'])],
+                            targeted_push: rulesRes.data.targeted_push !== false
+                        };
+                        currentRuleMode = rulesDraft.mode;
+                        miotIntercomMeta = rulesRes.miot_intercom || { supported: false, global_enabled: false };
+                    }
+                    ruleIgnoreBackHome.checked = rulesDraft.ignore_back_home;
+                    ruleTargetedPush.checked = rulesDraft.targeted_push;
+                    renderTagGroup(ruleKeywordTags, rulesDraft.keyword_prefixes);
+                    renderTagGroup(ruleEnterTags, rulesDraft.intercom_enter_keywords);
+                    renderTagGroup(ruleExitTags, rulesDraft.intercom_exit_keywords);
+                    renderRuleModeCards();
+
+                    const names = Array.from(new Set((devices || []).map(d => d.deviceName).filter(Boolean)));
+                    ruleAliasPreview.textContent = names.length
+                        ? `当前可识别手机别名：${names.join('、')}`
+                        : '暂无已开启通知的手机（在「消息通知」中可设置别名）';
+                } catch (err) {
+                    ruleAliasPreview.textContent = '加载规则失败：' + (err?.payload?.error || err?.message || '请检查网络');
+                }
+            }
+
+            document.getElementById('btn-shortcut-rules').addEventListener('click', () => {
+                closeShortcutMenu();
+                openRulesModal();
+            });
+            document.getElementById('btn-close-rules').addEventListener('click', closeRulesModal);
+            document.getElementById('btn-rules-cancel').addEventListener('click', closeRulesModal);
+            rulesModal.addEventListener('click', (e) => {
+                if (e.target === rulesModal) closeRulesModal();
+            });
+
+            btnRulesSave.addEventListener('click', async () => {
+                btnRulesSave.disabled = true;
+                btnRulesSave.textContent = '保存中…';
+                try {
+                    const payload = {
+                        mode: rulesDraft.mode,
+                        ignore_back_home: ruleIgnoreBackHome.checked,
+                        keyword_prefixes: rulesDraft.keyword_prefixes,
+                        intercom_enter_keywords: rulesDraft.intercom_enter_keywords,
+                        intercom_exit_keywords: rulesDraft.intercom_exit_keywords,
+                        targeted_push: ruleTargetedPush.checked
+                    };
+                    const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/rules', 'POST', payload);
+                    if (res && res.success) {
+                        currentRuleMode = res.data?.mode || payload.mode;
+                        closeRulesModal();
+                        announce('接收规则已保存');
+                    } else {
+                        alert('保存失败：' + (res?.error || '未知错误'));
+                    }
+                } catch (err) {
+                    alert('保存失败：' + (err?.payload?.error || err?.message || '未知错误'));
+                } finally {
+                    btnRulesSave.disabled = false;
+                    btnRulesSave.textContent = '保存规则';
+                }
             });
 
             // ====== PWA 永久凭证与安装指引 ======
@@ -2503,18 +3944,28 @@
                 pwaTextSpan.textContent = '正在获取永久token...';
 
                 try {
-                    const listRes = await absoluteFetch('/api/v1/auth/personal-tokens?limit=20&offset=0', 'GET');
-                    const tokens = (listRes && Array.isArray(listRes.tokens)) ? listRes.tokens : [];
-                    const existingTokens = tokens.filter(t => t.name === 'remote-caller' && !t.revoked_at);
-                    for (const t of existingTokens) {
-                        await absoluteFetch(`/api/v1/auth/personal-tokens/${t.id}`, 'DELETE');
-                    }
+                    // 先查后端是否已有有效永久 Token；没有再删旧建新并存入后端
+                    let newToken = '';
+                    const savedRes = await absoluteFetch('/api/v1/jsplugin/remote-caller/token', 'GET');
+                    if (savedRes && savedRes.valid && savedRes.token) {
+                        newToken = savedRes.token;
+                    } else {
+                        const listRes = await absoluteFetch('/api/v1/auth/personal-tokens?limit=100&offset=0', 'GET');
+                        const tokens = (listRes && Array.isArray(listRes.tokens)) ? listRes.tokens : [];
+                        const existingTokens = tokens.filter(t => t.name === 'remote-caller' && !t.revoked_at);
+                        for (const t of existingTokens) {
+                            await absoluteFetch(`/api/v1/auth/personal-tokens/${t.id}`, 'DELETE');
+                        }
 
-                    const createRes = await absoluteFetch('/api/v1/auth/personal-tokens', 'POST', {
-                        name: 'remote-caller'
-                    });
-                    const newToken = (createRes && (createRes.token || (createRes.data && createRes.data.token))) || '';
-                    if (!newToken) throw new Error('响应中未找到 token 字段');
+                        const createRes = await absoluteFetch('/api/v1/auth/personal-tokens', 'POST', {
+                            name: 'remote-caller'
+                        });
+                        const record = (createRes && createRes.data && createRes.data.token) ? createRes.data : createRes;
+                        newToken = (record && record.token) || '';
+                        if (!newToken) throw new Error('响应中未找到 token 字段');
+
+                        await absoluteFetch('/api/v1/jsplugin/remote-caller/token', 'POST', record);
+                    }
 
                     localStorage.setItem('remote_caller_pending_pwa', JSON.stringify({
                         token: newToken,
@@ -2544,7 +3995,7 @@
             });
 
 
-            // ====== iOS PWA Web Push：预先准备，订阅动作直接由点击触发 ======
+            // ====== iOS PWA Web Push 与统一消息通知弹窗 ======
             function base64UrlToBytes(value) {
                 const padding = '='.repeat((4 - value.length % 4) % 4);
                 const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -2552,11 +4003,92 @@
                 return Uint8Array.from(raw, ch => ch.charCodeAt(0));
             }
 
+            const notifyModal = document.getElementById('notify-modal');
+            const notifyBanner = document.getElementById('notify-banner');
+            const notifyDevicesTitle = document.getElementById('notify-devices-title');
+            const notifyDeviceList = document.getElementById('notify-device-list');
+            const btnToggleNotifyDiag = document.getElementById('btn-toggle-notify-diag');
+            const notifyDiagBox = document.getElementById('notify-diag-box');
+            const notifyDiagJson = document.getElementById('notify-diag-json');
+            const notifyDiagTrace = document.getElementById('notify-diag-trace');
+            const btnNotifyLocalTest = document.getElementById('btn-notify-local-test');
+            const btnNotifyCopyDiag = document.getElementById('btn-notify-copy-diag');
+            const btnNotifyPrimary = document.getElementById('btn-notify-primary');
+            const shortcutNotificationsLabel = document.getElementById('shortcut-notifications-label');
+
             let notificationPushSetup = null;
             let notificationPushSetupError = null;
+            let currentPushSubscription = null;
+            let lastPushDiagJson = '';
+            let notifyPrimaryMode = 'enable'; // 'enable' | 'test' | 'hide'
 
-            // 在用户点击之前完成网络请求和 Service Worker 激活。
-            // iOS 要求 pushManager.subscribe() 由用户手势直接触发，不能先 await 网络请求。
+            function isLocalPushEnabled() {
+                return Boolean(
+                    currentPushSubscription &&
+                    ('Notification' in window) &&
+                    Notification.permission === 'granted'
+                );
+            }
+
+            function updateNotificationMenuUI() {
+                if (shortcutNotificationsLabel) {
+                    shortcutNotificationsLabel.textContent = isLocalPushEnabled() ? '消息通知' : '开启消息通知';
+                }
+            }
+
+            function setNotifyBanner(text, level = 'info') {
+                notifyBanner.className = 'notify-banner' + (level === 'ok' ? ' is-ok' : (level === 'err' ? ' is-err' : ''));
+                const prefix = level === 'ok' ? '✅ ' : (level === 'err' ? '⚠️ ' : (level === 'warn' ? '💡 ' : '🔔 '));
+                notifyBanner.textContent = prefix + text;
+            }
+
+            function renderNotifyPrimaryButton() {
+                const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                const isIosNonPwa = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone;
+                const supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+
+                if (isLocalPushEnabled()) {
+                    notifyPrimaryMode = 'test';
+                    btnNotifyPrimary.style.display = '';
+                    btnNotifyPrimary.disabled = false;
+                    btnNotifyPrimary.textContent = '发送测试通知';
+                } else if (!supported || isIosNonPwa || (('Notification' in window) && Notification.permission === 'denied')) {
+                    notifyPrimaryMode = 'hide';
+                    btnNotifyPrimary.style.display = 'none';
+                } else {
+                    notifyPrimaryMode = 'enable';
+                    btnNotifyPrimary.style.display = '';
+                    btnNotifyPrimary.disabled = false;
+                    btnNotifyPrimary.textContent = '开启本机通知';
+                }
+            }
+
+            function renderDefaultNotifyBanner() {
+                const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+                    setNotifyBanner('当前浏览器不支持后台消息通知，但你仍可管理下方已绑定设备。', 'warn');
+                    return;
+                }
+                if (/iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone) {
+                    setNotifyBanner('请先通过「PWA 模式」添加到主屏幕，再从桌面图标打开即可开启本机通知。', 'warn');
+                    return;
+                }
+                if (Notification.permission === 'denied') {
+                    setNotifyBanner('通知权限已被关闭，请在 iPhone「设置 → 通知 → 远程呼唤」中允许通知。', 'err');
+                    return;
+                }
+                if (isLocalPushEnabled()) {
+                    setNotifyBanner(`本机通知已开启，小爱收到新消息会实时推送。`, 'ok');
+                    return;
+                }
+                if (notificationPushSetupError) {
+                    setNotifyBanner('通知服务准备失败：' + (notificationPushSetupError.message || '请稍后重试'), 'err');
+                    return;
+                }
+                setNotifyBanner('本机尚未开启消息通知，点击下方按钮即可一键启用。', 'info');
+            }
+
+            // 预热 Service Worker 与 VAPID 配置，并检测本机是否已开通
             (async () => {
                 try {
                     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
@@ -2565,11 +4097,6 @@
                     const config = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/config', 'GET');
                     if (!config || !config.publicKey) throw new Error('推送服务尚未就绪');
 
-                    // Songloft API 路由会校验插件认证信息，iOS 的 SW 脚本请求不会自动携带该认证。
-                    // 插件 static 资源走宿主静态资源服务，无需 API 认证。Push 事件不要求 SW 控制页面，
-                    // 因此使用已验证可注册的 /static/ scope 即可。
-                    // 每次打开页面都使用新的脚本 URL，避免旧版本 query 被 iOS PWA 长期复用。
-                    // 订阅仍绑定同一 scope，不会因此重新订阅或更换 endpoint。
                     const workerUrl = '/api/v1/jsplugin/remote-caller/static/sw.js?v=' + Date.now();
                     const registration = await navigator.serviceWorker.register(
                         workerUrl,
@@ -2597,8 +4124,11 @@
                     }
                     notificationPushSetup = { config, registration };
                     notificationPushSetupError = null;
+                    currentPushSubscription = await registration.pushManager.getSubscription().catch(() => null);
+                    updateNotificationMenuUI();
                 } catch (error) {
                     notificationPushSetupError = error;
+                    updateNotificationMenuUI();
                     console.error('准备消息通知失败:', error);
                 }
             })();
@@ -2606,227 +4136,360 @@
             if ('serviceWorker' in navigator) {
                 navigator.serviceWorker.addEventListener('message', event => {
                     if (event.data?.type === 'remote-caller-push-received') {
-                        console.info('[push] showNotification completed; notification count:', event.data.visibleCount);
-                        window.__remoteCallerLastPushResult = '通知显示 API 已成功执行；通知数：' + (event.data.visibleCount ?? '无法读取');
-                    } else if (event.data?.type === 'remote-caller-push-diagnostic') {
-                        window.__remoteCallerLastPushResult = event.data.record?.stage + '：' + (event.data.record?.detail || '');
+                        fetchChatHistory();
                     } else if (event.data?.type === 'remote-caller-push-error') {
-                        console.error('[push] System notification display failed:', event.data.message);
-                        window.__remoteCallerLastPushResult = '通知显示失败：' + (event.data.message || '未知错误');
-                        announce('收到推送了，但系统通知显示失败：' + (event.data.message || '未知错误'));
+                        announce('收到推送但系统通知显示失败：' + (event.data.message || '未知错误'));
                     }
                 });
             }
 
-            // 通知诊断面板：不依赖 Songloft announce，确保 iPhone PWA 中每一步都有可见反馈。
-            function showNotificationStatus(message, extra = '') {
-                let panel = document.getElementById('remote-caller-notification-status');
-                if (!panel) {
-                    panel = document.createElement('div');
-                    panel.id = 'remote-caller-notification-status';
-                    panel.style.cssText = 'position:fixed;z-index:99999;left:16px;right:16px;top:max(16px,env(safe-area-inset-top));padding:16px;border-radius:16px;background:#20242c;color:#fff;box-shadow:0 8px 28px rgba(0,0,0,.35);font:14px/1.55 system-ui;white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto;';
-                    document.body.appendChild(panel);
+            async function renderNotifyDevicesList() {
+                const list = await fetchPushDevices();
+                notifyDevicesTitle.textContent = `已绑定的设备（${list.length} 台）`;
+
+                notifyDeviceList.innerHTML = '';
+                if (!list.length) {
+                    notifyDeviceList.innerHTML = '<div style="padding:12px 0; font-size:12px; color:var(--md-on-surface-variant); text-align:center;">暂无已开启通知的设备</div>';
+                    return;
                 }
-                panel.innerHTML = '';
-                const heading = document.createElement('div');
-                heading.style.cssText = 'font-weight:700;font-size:16px;margin-bottom:8px;';
-                heading.textContent = '消息通知诊断';
-                const diagnosticText = [message, extra].filter(Boolean).join('\n');
-                const content = document.createElement('div');
-                content.textContent = diagnosticText;
-                const pushTrace = document.createElement('div');
-                pushTrace.style.cssText = 'margin-top:10px;padding:10px;border-radius:10px;background:#303641;color:#e8edf5;font-size:12px;white-space:pre-wrap;';
-                pushTrace.textContent = '正在读取 Service Worker 推送记录…';
-                content.appendChild(pushTrace);
-                const pushTracePromise = (async () => {
-                    try {
-                        // Read the same-origin IndexedDB directly from the page.
-                        // This avoids depending on a potentially unreliable SW MessageChannel.
-                        const db = await new Promise((resolve, reject) => {
-                            const request = indexedDB.open('remote-caller-push-diagnostics', 1);
-                            request.onsuccess = () => resolve(request.result);
-                            request.onerror = () => reject(request.error || new Error('IndexedDB 打开失败'));
-                            request.onblocked = () => reject(new Error('IndexedDB 打开被阻塞'));
-                        });
-                        let records;
+
+                for (const dev of list) {
+                    const isSelf = !!(dev.clientId && dev.clientId === MY_CLIENT_ID);
+
+                    const row = document.createElement('div');
+                    row.className = 'notify-device-row';
+
+                    const info = document.createElement('div');
+                    info.className = 'notify-device-info';
+
+                    const nameEl = document.createElement('div');
+                    nameEl.className = 'notify-device-name';
+                    nameEl.textContent = `📱 ${dev.deviceName}${isSelf ? '（本机）' : ''}`;
+
+                    const subEl = document.createElement('div');
+                    subEl.className = 'notify-device-sub';
+                    // 兼容清理旧记录中残留的 "· iOS 18.7" 等版本号，只留设备类型与推送状态
+                    const cleanOs = String(dev.osInfo || '').replace(/\s*·\s*(iOS|iPadOS)\s*[\d.]*/i, '').trim();
+                    const parts = [];
+                    if (cleanOs) parts.push(cleanOs);
+                    if (dev.lastPushStatus) {
+                        const t = dev.lastPushAt ? new Date(dev.lastPushAt).toLocaleTimeString('zh-CN', { hour12: false }) + ' ' : '';
+                        parts.push(`最近推送 ${t}${dev.lastPushStatus}`);
+                    }
+                    subEl.textContent = parts.join(' · ');
+
+                    info.append(nameEl, subEl);
+
+                    const btns = document.createElement('div');
+                    btns.className = 'notify-device-btns';
+
+                    const btnAlias = document.createElement('button');
+                    btnAlias.type = 'button';
+                    btnAlias.className = 'notify-mini-btn';
+                    btnAlias.textContent = '别名';
+                    btnAlias.addEventListener('click', async () => {
+                        const nextName = prompt('请输入这台设备的别名（如：爸爸的手机）', dev.deviceName);
+                        if (!nextName || !nextName.trim()) return;
                         try {
-                            if (!db.objectStoreNames.contains('events')) {
-                                records = [];
-                            } else {
-                                records = await new Promise((resolve, reject) => {
-                                    const tx = db.transaction('events', 'readonly');
-                                    const request = tx.objectStore('events').getAll();
-                                    request.onsuccess = () => resolve((request.result || []).slice(-30).reverse());
-                                    request.onerror = () => reject(request.error || new Error('读取推送记录失败'));
-                                });
-                            }
-                        } finally {
-                            db.close();
+                            await absoluteFetch('/api/v1/jsplugin/remote-caller/push/devices/rename', 'POST', {
+                                id: dev.id,
+                                client_id: dev.clientId,
+                                device_name: nextName.trim()
+                            });
+                            if (isSelf) setMyDeviceName(nextName.trim());
+                            await renderNotifyDevicesList();
+                        } catch (e) {
+                            alert('设置别名失败：' + (e?.payload?.error || e?.message || '未知错误'));
                         }
-                        const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/static/').catch(() => null);
-                        const worker = registration?.active || registration?.waiting || registration?.installing;
-                        const subscription = registration?.pushManager ? await registration.pushManager.getSubscription().catch(() => null) : null;
-                        const workerInfo = 'SW=' + (worker?.state || '未找到') +
-                            '; controlled=' + Boolean(navigator.serviceWorker.controller) +
-                            '; script=' + (worker?.scriptURL || '无') +
-                            '; scope=' + (registration?.scope || '无注册') +
-                            '; pushSubscription=' + Boolean(subscription) +
-                            '; endpoint=' + (subscription?.endpoint ? new URL(subscription.endpoint).origin : '无');
-                        pushTrace.textContent = records.length
-                            ? 'Service Worker 推送记录（最新在前）：\\n' + records.map(item => item.time + '  ' + item.stage + (item.detail ? '\\n' + item.detail : '')).join('\\n\\n') + '\\n\\n' + workerInfo
-                            : '本机 IndexedDB 中没有收到过 Push 事件的记录。\\n' + workerInfo;
-                    } catch (error) {
-                        pushTrace.textContent = '直接读取推送记录失败：' + (error?.message || error);
-                    }
-                    return pushTrace.textContent;
-                })();
-                const actions = document.createElement('div');
-                actions.style.cssText = 'display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;';
-                const copy = document.createElement('button');
-                copy.textContent = '复制诊断信息';
-                copy.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
-                copy.addEventListener('click', async () => {
-                    try {
-                        copy.textContent = '正在整理…';
-                        const traceText = await pushTracePromise;
-                        const fullDiagnosticText = [diagnosticText, 'Service Worker 推送记录：', traceText].join('\n\n');
-                        if (navigator.clipboard && window.isSecureContext) {
-                            await navigator.clipboard.writeText(fullDiagnosticText);
-                        } else {
-                            const textarea = document.createElement('textarea');
-                            textarea.value = fullDiagnosticText;
-                            textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
-                            document.body.appendChild(textarea);
-                            textarea.focus();
-                            textarea.select();
-                            const copied = document.execCommand('copy');
-                            textarea.remove();
-                            if (!copied) throw new Error('浏览器不允许复制');
+                    });
+
+                    const btnRemove = document.createElement('button');
+                    btnRemove.type = 'button';
+                    btnRemove.className = 'notify-mini-btn danger';
+                    btnRemove.textContent = '移除';
+                    btnRemove.addEventListener('click', async () => {
+                        if (!confirm(`确定要移除「${dev.deviceName}」吗？\n\n移除后将不再向该设备推送（该设备重新开启通知即可恢复）。`)) return;
+                        btnRemove.disabled = true;
+                        try {
+                            await absoluteFetch('/api/v1/jsplugin/remote-caller/push/devices/remove', 'POST', { id: dev.id });
+                            await renderNotifyDevicesList();
+                        } catch (e) {
+                            alert('移除失败：' + (e?.payload?.error || e?.message || '未知错误'));
+                            btnRemove.disabled = false;
                         }
-                        copy.textContent = '已复制';
-                    } catch (error) {
-                        copy.textContent = '复制失败，请长按选择文字';
-                        console.warn('复制通知诊断信息失败:', error);
-                    }
-                });
-                const localTest = document.createElement('button');
-                localTest.textContent = '本机通知测试';
-                localTest.style.cssText = 'padding:9px 16px;border:0;border-radius:20px;background:#aac7ff;color:#10243e;font-weight:700;';
-                localTest.addEventListener('click', async () => {
-                    localTest.disabled = true;
-                    localTest.textContent = '测试中…';
-                    try {
-                        if (!('Notification' in window) || Notification.permission !== 'granted') {
-                            throw new Error('系统通知权限不是 granted：' + (('Notification' in window) ? Notification.permission : '不支持'));
-                        }
-                        const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/static/');
-                        if (!registration || !registration.active) throw new Error('没有已激活的 Service Worker');
-                        await registration.showNotification('远程呼唤 · 本机通知测试', {
-                            body: '这条通知由 iPhone 本机直接显示，没有经过 Apple 推送服务。',
-                            tag: 'remote-caller-local-notification-test-' + Date.now(),
-                            renotify: true,
-                            icon: 'icon.png',
-                            badge: 'icon.png'
-                        });
-                        localTest.textContent = '本机通知成功';
-                        pushTrace.textContent = '本机通知测试成功：ServiceWorkerRegistration.showNotification() 已完成。\n\n' + pushTrace.textContent;
-                    } catch (error) {
-                        localTest.textContent = '本机通知失败';
-                        pushTrace.textContent = '本机通知测试失败：' + (error?.message || String(error)) + '\n\n' + pushTrace.textContent;
-                    } finally {
-                        localTest.disabled = false;
-                    }
-                });
-                const close = document.createElement('button');
-                close.textContent = '关闭';
-                close.style.cssText = 'padding:9px 18px;border:0;border-radius:20px;background:transparent;color:#fff;border:1px solid #777;font-weight:700;';
-                close.addEventListener('click', () => panel.remove());
-                actions.append(localTest, copy, close);
-                panel.append(heading, content, actions);
+                    });
+
+                    btns.append(btnAlias, btnRemove);
+                    row.append(info, btns);
+                    notifyDeviceList.appendChild(row);
+                }
             }
 
-            async function enableIntercomNotifications() {
-                showNotificationStatus('已点击开启，正在检查通知环境…', [
-                    '权限：' + (('Notification' in window) ? Notification.permission : '不支持'),
-                    'PWA：' + ((window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) ? '独立模式' : '浏览器模式'),
-                    '推送初始化：' + (notificationPushSetup ? '已完成' : (notificationPushSetupError ? '失败' : '准备中'))
-                ].join('\\n'));
+            async function loadPushDiagnosticsTrace() {
+                notifyDiagJson.textContent = lastPushDiagJson || '暂无测试响应记录';
+                notifyDiagTrace.textContent = '正在读取推送记录…';
+                try {
+                    const db = await new Promise((resolve, reject) => {
+                        const request = indexedDB.open('remote-caller-push-diagnostics', 1);
+                        request.onsuccess = () => resolve(request.result);
+                        request.onerror = () => reject(request.error || new Error('IndexedDB 打开失败'));
+                        request.onblocked = () => reject(new Error('IndexedDB 打开被阻塞'));
+                    });
+                    let records;
+                    try {
+                        if (!db.objectStoreNames.contains('events')) {
+                            records = [];
+                        } else {
+                            records = await new Promise((resolve, reject) => {
+                                const tx = db.transaction('events', 'readonly');
+                                const request = tx.objectStore('events').getAll();
+                                request.onsuccess = () => resolve((request.result || []).slice(-30).reverse());
+                                request.onerror = () => reject(request.error || new Error('读取推送记录失败'));
+                            });
+                        }
+                    } finally {
+                        db.close();
+                    }
+                    const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/static/').catch(() => null);
+                    const worker = registration?.active || registration?.waiting || registration?.installing;
+                    const subscription = registration?.pushManager ? await registration.pushManager.getSubscription().catch(() => null) : null;
+                    const workerInfo = 'SW=' + (worker?.state || '未找到') +
+                        '; controlled=' + Boolean(navigator.serviceWorker.controller) +
+                        '; script=' + (worker?.scriptURL || '无') +
+                        '; scope=' + (registration?.scope || '无注册') +
+                        '; pushSubscription=' + Boolean(subscription) +
+                        '; endpoint=' + (subscription?.endpoint ? new URL(subscription.endpoint).origin : '无');
+                    notifyDiagTrace.textContent = records.length
+                        ? records.map(item => item.time + '  ' + item.stage + (item.detail ? '\n' + item.detail : '')).join('\n\n') + '\n\n' + workerInfo
+                        : '本机 IndexedDB 中暂无 Push 事件记录。\n' + workerInfo;
+                } catch (error) {
+                    notifyDiagTrace.textContent = '读取推送记录失败：' + (error?.message || error);
+                }
+                return notifyDiagTrace.textContent;
+            }
+
+            async function triggerManualPushTest(isFirstTime = false) {
+                const sub = currentPushSubscription
+                    || (notificationPushSetup ? await notificationPushSetup.registration.pushManager.getSubscription().catch(() => null) : null);
+                if (!sub) {
+                    setNotifyBanner('本机尚未完成订阅，请先点击开启本机通知。', 'warn');
+                    renderNotifyPrimaryButton();
+                    return;
+                }
+                currentPushSubscription = sub;
+                btnNotifyPrimary.disabled = true;
+                btnNotifyPrimary.textContent = '发送中…';
+                try {
+                    const test = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/test', 'POST', { endpoint: sub.endpoint });
+                    lastPushDiagJson = JSON.stringify(test, null, 2);
+                    if (test && test.success && test.accepted > 0) {
+                        setNotifyBanner(
+                            isFirstTime
+                                ? '消息通知已开启！已发送测试通知，请留意手机顶部横幅。'
+                                : '测试通知已发送，请留意手机顶部横幅。',
+                            'ok'
+                        );
+                    } else {
+                        const errDetail = (test?.details && test.details.join('；')) || test?.error || '推送服务未返回成功';
+                        setNotifyBanner('测试通知发送失败：' + errDetail, 'err');
+                    }
+                    await renderNotifyDevicesList();
+                    if (notifyDiagBox.classList.contains('open')) loadPushDiagnosticsTrace();
+                } catch (error) {
+                    lastPushDiagJson = JSON.stringify(error?.payload || { error: error?.message || String(error) }, null, 2);
+                    setNotifyBanner('测试通知发送失败：' + (error?.payload?.error || error?.message || '请检查网络'), 'err');
+                    if (notifyDiagBox.classList.contains('open')) loadPushDiagnosticsTrace();
+                } finally {
+                    renderNotifyPrimaryButton();
+                }
+            }
+
+            // 必须在用户点击手势内同步调用，确保 iOS 授权后尽量一次完成订阅
+            function startPushSubscriptionFromGesture(autoSendTest = true) {
                 if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-                    showNotificationStatus('当前浏览器不支持后台消息通知');
+                    setNotifyBanner('当前浏览器不支持后台消息通知。', 'err');
+                    renderNotifyPrimaryButton();
                     return;
                 }
                 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
                 if (/iPhone|iPad|iPod/i.test(navigator.userAgent) && !isStandalone) {
-                    showNotificationStatus('请先将远程呼唤添加到主屏幕，再从主屏幕打开后开启通知');
+                    setNotifyBanner('请先通过「PWA 模式」添加到主屏幕，再从桌面图标打开开启通知。', 'warn');
+                    renderNotifyPrimaryButton();
                     return;
                 }
-
                 if (Notification.permission === 'denied') {
-                    showNotificationStatus('通知权限已被禁止，请在 iPhone 设置中允许远程呼唤发送通知');
+                    setNotifyBanner('通知权限已被关闭，请在 iPhone「设置 → 通知 → 远程呼唤」中允许通知。', 'err');
+                    renderNotifyPrimaryButton();
                     return;
                 }
-                if (Notification.permission === 'default') {
-                    const permission = await Notification.requestPermission();
-                    if (permission !== 'granted') {
-                        showNotificationStatus('通知权限未开启，可在系统设置中允许远程呼唤发送通知');
-                        return;
-                    }
-                    // 权限弹窗会消耗本次用户手势；让用户再次点击，确保 subscribe 有独立手势。
-                    showNotificationStatus('系统通知权限已允许，请再点一次“消息通知”完成订阅');
-                    return;
-                }
-
                 if (!notificationPushSetup) {
-                    showNotificationStatus(notificationPushSetupError
-                        ? '通知服务准备失败：' + (notificationPushSetupError.message || '请稍后重试')
-                        : '通知服务正在准备，请稍后再点一次', '请等待几秒后重新点击。');
+                    setNotifyBanner(
+                        notificationPushSetupError
+                            ? '通知服务准备失败：' + (notificationPushSetupError.message || '请稍后重试')
+                            : '通知服务正在准备中，请等待 2 秒再点下方开启按钮。',
+                        'warn'
+                    );
+                    renderNotifyPrimaryButton();
                     return;
                 }
 
+                setNotifyBanner('正在开启消息通知，若弹出系统授权请点击「允许」…', 'info');
+                btnNotifyPrimary.disabled = true;
+                btnNotifyPrimary.textContent = '开启中…';
+
+                const { config, registration } = notificationPushSetup;
+                let subPromise;
                 try {
-                    const { config, registration } = notificationPushSetup;
-                    // 不先 await getSubscription；subscribe 在本次点击事件中直接调用。
-                    // 同一 VAPID key 下已有订阅时，浏览器会返回现有订阅。
-                    const subscriptionPromise = registration.pushManager.subscribe({
+                    subPromise = registration.pushManager.subscribe({
                         userVisibleOnly: true,
                         applicationServerKey: base64UrlToBytes(config.publicKey)
                     });
-                    const subscription = await subscriptionPromise;
-                    await absoluteFetch('/api/v1/jsplugin/remote-caller/push/subscribe', 'POST', subscription.toJSON());
-
-                    // Keep the static-scope worker registered: it owns the Push subscription
-                    // and must remain available to receive background Push events.
-
-                    const status = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/status', 'GET');
-                    if (!status || !status.success || !status.subscriptionCount) {
-                        showNotificationStatus('订阅没有保存成功，请重新开启通知', JSON.stringify(status));
-                        return;
-                    }
-                    const test = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/test', 'POST', { endpoint: subscription.endpoint });
-                    if (!test || !test.success) {
-                        showNotificationStatus('订阅已保存，但测试推送失败：' + (test?.error || '未知错误'), JSON.stringify(test, null, 2));
-                    } else if (test.accepted > 0) {
-                        showNotificationStatus(test.targeted
-                            ? '测试请求已发送。HTTP 201 仅表示 Apple 已接受请求，不代表 iPhone 已收到；请核对加密自检与推送响应诊断。'
-                            : '推送服务已接受测试通知，请查看系统通知。', JSON.stringify(test, null, 2));
-                    } else if (test.subscriptions === 0) {
-                        showNotificationStatus('测试失败：服务器没有保存任何推送订阅', JSON.stringify(test, null, 2));
-                    } else {
-                        showNotificationStatus('测试推送失败：' + (test.details || []).join('；'), JSON.stringify(test, null, 2));
-                    }
-                } catch (error) {
-                    console.error('启用消息通知失败:', error);
-                    showNotificationStatus('开启通知失败：' + (error?.payload?.error || error?.message || '请检查推送服务'), error?.stack || JSON.stringify(error?.payload || {}, null, 2));
+                } catch (err) {
+                    subPromise = Promise.reject(err);
                 }
+
+                subPromise.then(async (subscription) => {
+                    currentPushSubscription = subscription;
+                    await absoluteFetch('/api/v1/jsplugin/remote-caller/push/subscribe', 'POST', {
+                        ...subscription.toJSON(),
+                        client_id: MY_CLIENT_ID,
+                        device_name: getMyDeviceName(),
+                        os_info: detectOsInfo()
+                    });
+                    updateNotificationMenuUI();
+                    renderNotifyPrimaryButton();
+                    await renderNotifyDevicesList();
+
+                    if (autoSendTest) {
+                        setNotifyBanner('已开启通知，正在发送首次测试通知…', 'info');
+                        await triggerManualPushTest(true);
+                    } else {
+                        setNotifyBanner('本机消息通知已开启。', 'ok');
+                    }
+                }).catch(async (error) => {
+                    console.error('开启消息通知失败:', error);
+                    lastPushDiagJson = JSON.stringify({ error: error?.payload?.error || error?.message || String(error) }, null, 2);
+                    // 兜底：若旧版 iOS 拒绝在未授权时直接 subscribe，则请求权限并引导再点一次
+                    if (Notification.permission === 'default') {
+                        try {
+                            const perm = await Notification.requestPermission();
+                            if (perm === 'granted') {
+                                setNotifyBanner('系统通知权限已允许，请再点一次下方「开启本机通知」即可完成。', 'warn');
+                                renderNotifyPrimaryButton();
+                                return;
+                            }
+                        } catch {}
+                        setNotifyBanner('未获得通知权限，如需开启请点击下方按钮重试。', 'warn');
+                    } else if (Notification.permission === 'denied') {
+                        setNotifyBanner('通知权限已被拒绝，请在 iPhone「设置 → 通知 → 远程呼唤」中允许通知。', 'err');
+                    } else {
+                        setNotifyBanner('开启失败：' + (error?.payload?.error || error?.message || '请稍后重试'), 'err');
+                    }
+                    renderNotifyPrimaryButton();
+                    if (notifyDiagBox.classList.contains('open')) loadPushDiagnosticsTrace();
+                });
             }
+
+            function closeNotificationModal() {
+                notifyModal.classList.remove('show');
+            }
+
+            function openNotificationModal(resetBanner = true) {
+                notifyDiagBox.classList.remove('open');
+                btnToggleNotifyDiag.textContent = '收不到通知？查看诊断信息 ▸';
+                if (resetBanner) renderDefaultNotifyBanner();
+                renderNotifyPrimaryButton();
+                notifyModal.classList.add('show');
+                renderNotifyDevicesList();
+            }
+
+            document.getElementById('btn-close-notify').addEventListener('click', closeNotificationModal);
+            document.getElementById('btn-notify-footer-close').addEventListener('click', closeNotificationModal);
+            notifyModal.addEventListener('click', (e) => {
+                if (e.target === notifyModal) closeNotificationModal();
+            });
+
+            btnNotifyPrimary.addEventListener('click', () => {
+                if (notifyPrimaryMode === 'test') {
+                    triggerManualPushTest(false);
+                } else if (notifyPrimaryMode === 'enable') {
+                    startPushSubscriptionFromGesture(true);
+                }
+            });
+
+            btnToggleNotifyDiag.addEventListener('click', () => {
+                const isOpen = notifyDiagBox.classList.toggle('open');
+                btnToggleNotifyDiag.textContent = isOpen ? '收起诊断信息 ▾' : '收不到通知？查看诊断信息 ▸';
+                if (isOpen) loadPushDiagnosticsTrace();
+            });
+
+            btnNotifyLocalTest.addEventListener('click', async () => {
+                btnNotifyLocalTest.disabled = true;
+                btnNotifyLocalTest.textContent = '测试中…';
+                try {
+                    if (!('Notification' in window) || Notification.permission !== 'granted') {
+                        throw new Error('系统通知权限不是 granted：' + (('Notification' in window) ? Notification.permission : '不支持'));
+                    }
+                    const registration = await navigator.serviceWorker.getRegistration('/api/v1/jsplugin/remote-caller/static/');
+                    if (!registration || !registration.active) throw new Error('没有已激活的 Service Worker');
+                    await registration.showNotification('远程呼唤 · 本机测试', {
+                        body: '这条通知由本机直接弹出，未经过云端推送服务。',
+                        tag: 'remote-caller-local-test-' + Date.now(),
+                        renotify: true,
+                        icon: 'icon.png',
+                        badge: 'icon.png'
+                    });
+                    btnNotifyLocalTest.textContent = '本机通知成功';
+                    setTimeout(() => { btnNotifyLocalTest.textContent = '本机通知测试'; }, 2000);
+                } catch (error) {
+                    alert('本机通知测试失败：' + (error?.message || String(error)));
+                    btnNotifyLocalTest.textContent = '本机通知测试';
+                } finally {
+                    btnNotifyLocalTest.disabled = false;
+                }
+            });
+
+            btnNotifyCopyDiag.addEventListener('click', async () => {
+                try {
+                    btnNotifyCopyDiag.textContent = '整理中…';
+                    const traceText = await loadPushDiagnosticsTrace();
+                    const fullText = [notifyBanner.textContent, '最近响应：\n' + (lastPushDiagJson || '无'), '推送记录：\n' + traceText].join('\n\n');
+                    if (navigator.clipboard && window.isSecureContext) {
+                        await navigator.clipboard.writeText(fullText);
+                    } else {
+                        const textarea = document.createElement('textarea');
+                        textarea.value = fullText;
+                        textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+                        document.body.appendChild(textarea);
+                        textarea.focus();
+                        textarea.select();
+                        document.execCommand('copy');
+                        textarea.remove();
+                    }
+                    btnNotifyCopyDiag.textContent = '已复制';
+                    setTimeout(() => { btnNotifyCopyDiag.textContent = '复制诊断信息'; }, 2000);
+                } catch {
+                    btnNotifyCopyDiag.textContent = '复制失败';
+                    setTimeout(() => { btnNotifyCopyDiag.textContent = '复制诊断信息'; }, 2000);
+                }
+            });
 
             document.getElementById('btn-shortcut-notifications').addEventListener('click', () => {
                 closeShortcutMenu();
-                showNotificationStatus('按钮已触发，正在启动通知检查…');
-                enableIntercomNotifications().catch(error => {
-                    console.error('通知按钮执行异常:', error);
-                    showNotificationStatus('通知按钮执行异常：' + (error?.message || String(error)), error?.stack || '');
-                });
+                const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+                const canDirectSubscribe = !isLocalPushEnabled()
+                    && notificationPushSetup
+                    && ('Notification' in window)
+                    && Notification.permission !== 'denied'
+                    && (!/iPhone|iPad|iPod/i.test(navigator.userAgent) || isStandalone);
+
+                if (canDirectSubscribe) {
+                    openNotificationModal(false);
+                    // 同步触发首次订阅，保住 iOS 点击手势，并在首次成功后自动发 1 条测试通知
+                    startPushSubscriptionFromGesture(true);
+                } else {
+                    openNotificationModal(true);
+                }
             });
 
             const aboutModal = document.getElementById('about-modal');
@@ -2844,6 +4507,19 @@
 
             // 独立新窗口自动接力还原 URL 并触发 PWA 安装动画指引
             const isStandalonePWA = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            if (isStandalonePWA) {
+                absoluteFetch('/api/v1/jsplugin/remote-caller/token', 'GET')
+                    .then(res => {
+                        if (!res || !res.valid || res.token !== getAuthToken()) {
+                            alert('版本已更新，原桌面凭证已停用。\n\n请删除当前桌面图标，回到 Songloft 重新点击「PWA 模式」创建新的 PWA。');
+                        }
+                    })
+                    .catch(err => {
+                        if (err && (err.status === 401 || err.status === 403)) {
+                            alert('版本已更新，原桌面凭证已失效。\n\n请删除当前桌面图标，回到 Songloft 重新点击「PWA 模式」创建新的 PWA。');
+                        }
+                    });
+            }
             if (window.parent === window && !isStandalonePWA) {
                 const pendingRaw = localStorage.getItem('remote_caller_pending_pwa');
                 if (pendingRaw) {
@@ -2866,6 +4542,8 @@
                     } catch (e) {}
                 }
             }
+
+
         });
     </script>
 </body>

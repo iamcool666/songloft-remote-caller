@@ -1,81 +1,889 @@
 /// <reference types="@songloft/plugin-sdk" />
 import { jsonResponse, createRouter, parseQuery, HTTPRequest, HTTPResponse } from '@songloft/plugin-sdk';
-import { getVapidPublicKey, getPushSubscriptionCount, savePushSubscription, removePushSubscription, sendPushNotification } from './webpush';
+import {
+    getVapidPublicKey,
+    getPushSubscriptionCount,
+    savePushSubscription,
+    sendPushNotification,
+    listPushDevices,
+    renamePushDevice,
+    removePushDeviceById
+} from './webpush';
 
 const router = createRouter();
 
-// Serve the existing worker script at the plugin entry root. The explicit
-// Service-Worker-Allowed header lets it control the installed PWA start URL,
-// not only the /static/ asset directory.
-router.get('/sw.js', async () => {
-    const script: any = await songloft.fs.readFile('static/sw.js', { encoding: 'utf8' });
-    return new Response(String(script), {
-        status: 200,
-        headers: {
-            'Content-Type': 'application/javascript; charset=utf-8',
-            'Service-Worker-Allowed': '/api/v1/jsplugin/remote-caller/',
-            'Cache-Control': 'no-cache'
+const PAT_RECORD_KEY = 'remote_caller_pat_v1';
+const SPEAKER_ALIASES_KEY = 'remote_caller_speaker_aliases_v1';
+const RECEPTION_RULES_KEY = 'remote_caller_reception_rules_v1';
+const WEBHOOK_NAME = '远程呼唤';
+const CHAT_HISTORY_FILE = 'data/chat_history.json';
+const LEGACY_SENT_HISTORY_FILE = 'data/sent_history.json';
+const CHAT_HISTORY_LIMIT = 200;
+const ACTIVE_PRESENCE_TTL_MS = 3500;
+
+type ReceptionMode = 'all' | 'keyword' | 'intercom';
+
+type ReceptionRules = {
+    mode: ReceptionMode;
+    ignore_back_home: boolean;
+    keyword_prefixes: string[];
+    intercom_enter_keywords: string[];
+    intercom_exit_keywords: string[];
+    targeted_push: boolean;
+};
+
+type ChatHistoryItem = {
+    id: string;
+    type: 'local' | 'remote';
+    timestamp: number;
+    account_id: string;
+    device_id: string;
+    device_name: string;
+    text: string;
+    mode?: string;
+    sender_id?: string;
+    sender_name?: string;
+    target_alias?: string;
+};
+
+const DEFAULT_RULES: ReceptionRules = {
+    mode: 'all',
+    ignore_back_home: true,
+    keyword_prefixes: ['发信息', '传话'],
+    intercom_enter_keywords: ['发信息'],
+    intercom_exit_keywords: ['退出对讲'],
+    targeted_push: true
+};
+
+let rulesCache: ReceptionRules | null = null;
+let chatHistoryCache: ChatHistoryItem[] | null = null;
+let chatHistoryWriteChain: Promise<void> = Promise.resolve();
+const seenIncomingKeys = new Set<string>();
+const lastBackendInterruptByDevice: Record<string, number> = {};
+const deviceAccountMap: Record<string, string> = {};
+let deviceAccountFetchedAt = 0;
+const activeClientPresence: Record<string, { deviceId: string; updatedAt: number }> = {};
+
+function getReqBodyText(body: any): string {
+    if (!body) return '';
+    if (typeof body === 'string') return body;
+    try {
+        return new TextDecoder().decode(body);
+    } catch {
+        return '';
+    }
+}
+
+function getHeaderValue(headers: any, name: string): string {
+    if (!headers) return '';
+    try {
+        if (typeof headers.get === 'function') {
+            return String(headers.get(name) || headers.get(name.toLowerCase()) || '').trim();
         }
-    });
+    } catch {}
+    const lower = name.toLowerCase();
+    for (const k of Object.keys(headers)) {
+        if (k.toLowerCase() === lower) {
+            const v = headers[k];
+            return Array.isArray(v) ? String(v[0] || '').trim() : String(v || '').trim();
+        }
+    }
+    return '';
+}
+
+function randId(n: number): string {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let s = '';
+    for (let i = 0; i < n; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    return s;
+}
+
+function normalizeTs(rawTs: any): number {
+    const n = Number(rawTs);
+    if (!Number.isFinite(n) || n <= 0) return Date.now();
+    return n < 1e12 ? n * 1000 : n;
+}
+
+function updateClientPresence(clientId: string, deviceId: string): void {
+    const cid = String(clientId || '').trim();
+    if (!cid) return;
+    const did = String(deviceId || '').trim();
+    if (!did) {
+        delete activeClientPresence[cid];
+        return;
+    }
+    activeClientPresence[cid] = { deviceId: did, updatedAt: Date.now() };
+}
+
+function isDeviceActivelyViewed(deviceId: string): boolean {
+    const target = String(deviceId || '').trim();
+    if (!target) return false;
+    const now = Date.now();
+    for (const cid of Object.keys(activeClientPresence)) {
+        const entry = activeClientPresence[cid];
+        if (!entry || now - entry.updatedAt > ACTIVE_PRESENCE_TTL_MS) {
+            delete activeClientPresence[cid];
+            continue;
+        }
+        if (entry.deviceId === target) return true;
+    }
+    return false;
+}
+
+function sanitizeKeywords(list: any, fallback: string[]): string[] {
+    if (!Array.isArray(list)) return [...fallback];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of list) {
+        const clean = String(item || '').trim().slice(0, 20);
+        if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            out.push(clean);
+        }
+    }
+    return out;
+}
+
+function normalizeRules(raw: any): ReceptionRules {
+    const mode: ReceptionMode = (raw?.mode === 'keyword' || raw?.mode === 'intercom') ? raw.mode : 'all';
+    const kw = sanitizeKeywords(raw?.keyword_prefixes, DEFAULT_RULES.keyword_prefixes);
+    const enterKw = sanitizeKeywords(raw?.intercom_enter_keywords, DEFAULT_RULES.intercom_enter_keywords);
+    const exitKw = sanitizeKeywords(raw?.intercom_exit_keywords, DEFAULT_RULES.intercom_exit_keywords);
+    return {
+        mode,
+        ignore_back_home: raw?.ignore_back_home !== undefined ? Boolean(raw.ignore_back_home) : DEFAULT_RULES.ignore_back_home,
+        keyword_prefixes: kw.length ? kw : [...DEFAULT_RULES.keyword_prefixes],
+        intercom_enter_keywords: enterKw.length ? enterKw : [...DEFAULT_RULES.intercom_enter_keywords],
+        intercom_exit_keywords: exitKw.length ? exitKw : [...DEFAULT_RULES.intercom_exit_keywords],
+        targeted_push: raw?.targeted_push !== undefined ? Boolean(raw.targeted_push) : DEFAULT_RULES.targeted_push
+    };
+}
+
+async function getReceptionRules(): Promise<ReceptionRules> {
+    if (rulesCache) return rulesCache;
+    const saved: any = await songloft.persistentStorage.get(RECEPTION_RULES_KEY);
+    rulesCache = normalizeRules(saved || {});
+    return rulesCache;
+}
+
+async function saveReceptionRules(next: ReceptionRules): Promise<ReceptionRules> {
+    const normalized = normalizeRules(next);
+    rulesCache = normalized;
+    await songloft.persistentStorage.set(RECEPTION_RULES_KEY, normalized);
+    return normalized;
+}
+
+// ================= 永久 Token 存取与验活 =================
+
+async function getValidSavedPat(): Promise<any | null> {
+    const saved: any = await songloft.persistentStorage.get(PAT_RECORD_KEY);
+    if (!saved?.token || !String(saved.token).startsWith('sl_pat_')) return null;
+    try {
+        const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/$/, '');
+        const res = await fetch(`${hostUrl}/api/v1/jsplugin/miot/api/conversation/webhooks`, {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${saved.token}`, 'X-Fetch-Timeout-Ms': '5000' }
+        });
+        if (res.ok) return saved;
+        if (res.status === 401 || res.status === 403) {
+            await songloft.persistentStorage.set(PAT_RECORD_KEY, null);
+            return null;
+        }
+        return saved;
+    } catch {
+        return saved;
+    }
+}
+
+async function getMiotApiAuthHeaders(req?: HTTPRequest): Promise<Record<string, string>[]> {
+    const list: Record<string, string>[] = [];
+    const reqAuth = req ? getHeaderValue(req.headers, 'Authorization') : '';
+    if (reqAuth) list.push({ 'Content-Type': 'application/json', 'Authorization': reqAuth });
+    try {
+        const pluginToken = await songloft.plugin.getToken();
+        if (pluginToken) list.push({ 'Content-Type': 'application/json', 'Authorization': `Bearer ${pluginToken}` });
+    } catch {}
+    try {
+        const saved: any = await songloft.persistentStorage.get(PAT_RECORD_KEY);
+        if (saved?.token) list.push({ 'Content-Type': 'application/json', 'Authorization': `Bearer ${saved.token}` });
+    } catch {}
+    return list;
+}
+
+async function fetchMiotApi(path: string, method: 'GET' | 'POST', body?: any, req?: HTTPRequest): Promise<any> {
+    const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/$/, '');
+    const authList = await getMiotApiAuthHeaders(req);
+    let lastErr = '无法连接智能音箱插件';
+    for (const headers of authList) {
+        try {
+            const res = await fetch(`${hostUrl}${path}`, {
+                method,
+                headers,
+                body: body !== undefined ? JSON.stringify(body) : undefined
+            });
+            if (res.status === 401 || res.status === 403) {
+                lastErr = `HTTP ${res.status}`;
+                continue;
+            }
+            const json: any = await res.json().catch(() => null);
+            if (!res.ok) {
+                lastErr = json?.error || json?.detail || `HTTP ${res.status}`;
+                continue;
+            }
+            return json;
+        } catch (e: any) {
+            lastErr = e?.message || String(e);
+        }
+    }
+    throw new Error(lastErr);
+}
+
+router.get('/token', async () => {
+    const saved = await getValidSavedPat();
+    return jsonResponse({ success: true, valid: !!saved, token: saved?.token || '' });
 });
 
+router.post('/token', async (req: HTTPRequest) => {
+    try {
+        const raw = JSON.parse(getReqBodyText(req.body) || '{}');
+        const record = raw?.data?.token ? raw.data : raw;
+        if (!record?.token || !String(record.token).startsWith('sl_pat_')) {
+            return jsonResponse({ success: false, error: '无效的永久 Token' }, 400);
+        }
+        await songloft.persistentStorage.set(PAT_RECORD_KEY, record);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
 
-const INTERCOM_MESSAGES_KEY = 'intercom_messages_v1';
-const INTERCOM_STATUS_KEY = 'intercom_status_v1';
-let intercomWriteChain: Promise<void> = Promise.resolve();
+// ================= 前端前台在线状态上报 =================
 
-async function appendIntercomMessage(payload: any): Promise<void> {
-    if (!payload || typeof payload !== 'object') throw new Error('invalid intercom payload');
-    const id = String(payload.id || '').trim();
-    const text = String(payload.text || '').trim();
-    if (!id || !text) throw new Error('message id/text is required');
+router.post('/presence', async (req: HTTPRequest) => {
+    try {
+        const body = JSON.parse(getReqBodyText(req.body) || '{}');
+        updateClientPresence(String(body.client_id || ''), String(body.device_id || ''));
+        return jsonResponse({ success: true });
+    } catch {
+        return jsonResponse({ success: true });
+    }
+});
 
-    const task = intercomWriteChain.then(async () => {
-        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
-        const messages: any[] = Array.isArray(stored) ? stored : [];
-        if (messages.some(item => item && item.id === id)) return;
-        messages.push({
-            id,
-            timestamp: Number(payload.timestamp) || Date.now(),
-            account_id: String(payload.account_id || ''),
-            device_id: String(payload.device_id || ''),
-            device_name: String(payload.device_name || ''),
-            text,
+// ================= 音箱别名存取 =================
+
+async function getSpeakerAliases(): Promise<Record<string, string>> {
+    const saved: any = await songloft.persistentStorage.get(SPEAKER_ALIASES_KEY);
+    return (saved && typeof saved === 'object' && !Array.isArray(saved)) ? saved : {};
+}
+
+router.get('/speaker-aliases', async () => {
+    try {
+        return jsonResponse({ success: true, data: await getSpeakerAliases() });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/speaker-aliases', async (req: HTTPRequest) => {
+    try {
+        const body = JSON.parse(getReqBodyText(req.body) || '{}');
+        const deviceId = String(body.device_id || '').trim();
+        const alias = String(body.alias || '').trim().slice(0, 24);
+        if (!deviceId) {
+            return jsonResponse({ success: false, error: 'device_id required' }, 400);
+        }
+        const aliases = await getSpeakerAliases();
+        if (alias) {
+            aliases[deviceId] = alias;
+        } else {
+            delete aliases[deviceId];
+        }
+        await songloft.persistentStorage.set(SPEAKER_ALIASES_KEY, aliases);
+        return jsonResponse({ success: true, data: aliases });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+// ================= 接收规则与 miot 语音口令同步 =================
+
+async function inspectMiotIntercomCommands(req?: HTTPRequest): Promise<{
+    supported: boolean;
+    globalEnabled: boolean;
+    enterKeywords: string[];
+    exitKeywords: string[];
+    enterEnabled: boolean;
+    exitEnabled: boolean;
+}> {
+    try {
+        const json = await fetchMiotApi('/api/v1/jsplugin/miot/api/voice-commands', 'GET', undefined, req);
+        const cmds: any[] = Array.isArray(json?.data?.commands) ? json.data.commands : [];
+        const enterCmd = cmds.find(c => c && c.type === 'remote_caller_intercom_enter');
+        const exitCmd = cmds.find(c => c && c.type === 'remote_caller_intercom_exit');
+        if (!enterCmd || !exitCmd) {
+            return { supported: false, globalEnabled: Boolean(json?.data?.enabled), enterKeywords: [], exitKeywords: [], enterEnabled: false, exitEnabled: false };
+        }
+        return {
+            supported: true,
+            globalEnabled: json?.data?.enabled !== false,
+            enterKeywords: sanitizeKeywords(enterCmd.keywords, DEFAULT_RULES.intercom_enter_keywords),
+            exitKeywords: sanitizeKeywords(exitCmd.keywords, DEFAULT_RULES.intercom_exit_keywords),
+            enterEnabled: Boolean(enterCmd.enabled),
+            exitEnabled: Boolean(exitCmd.enabled)
+        };
+    } catch {
+        return { supported: false, globalEnabled: false, enterKeywords: [], exitKeywords: [], enterEnabled: false, exitEnabled: false };
+    }
+}
+
+async function syncMiotIntercomCommands(rules: ReceptionRules, req?: HTTPRequest): Promise<{ synced: boolean; supported: boolean; globalEnabled: boolean; error?: string }> {
+    try {
+        const json = await fetchMiotApi('/api/v1/jsplugin/miot/api/voice-commands', 'GET', undefined, req);
+        const cmds: any[] = Array.isArray(json?.data?.commands) ? json.data.commands : [];
+        const globalEnabled = json?.data?.enabled !== false;
+        const hasEnter = cmds.some(c => c && c.type === 'remote_caller_intercom_enter');
+        const hasExit = cmds.some(c => c && c.type === 'remote_caller_intercom_exit');
+
+        if (!hasEnter || !hasExit) {
+            if (rules.mode === 'intercom') {
+                return { synced: false, supported: false, globalEnabled, error: '当前智能音箱插件未包含连续对讲指令，无法启用连续对讲模式' };
+            }
+            return { synced: false, supported: false, globalEnabled };
+        }
+
+        const enableIntercom = rules.mode === 'intercom';
+        const nextCommands = cmds.map(cmd => {
+            if (cmd?.type === 'remote_caller_intercom_enter') {
+                return {
+                    ...cmd,
+                    keywords: rules.intercom_enter_keywords,
+                    enabled: enableIntercom
+                };
+            }
+            if (cmd?.type === 'remote_caller_intercom_exit') {
+                return {
+                    ...cmd,
+                    keywords: rules.intercom_exit_keywords,
+                    enabled: enableIntercom
+                };
+            }
+            return cmd;
         });
-        // 自动清理旧记录，服务端仅保留最近 20 条对讲消息。
-        await songloft.persistentStorage.set(INTERCOM_MESSAGES_KEY, messages.slice(-20));
-        // Push is best-effort; the durable message record remains authoritative.
-        await sendPushNotification({
-            title: payload.device_name ? '小爱音箱 · ' + String(payload.device_name) : '小爱音箱消息',
-            body: text,
-            tag: 'intercom-' + id,
-            url: '/api/v1/jsplugin/remote-caller/'
+
+        await fetchMiotApi('/api/v1/jsplugin/miot/api/voice-commands', 'POST', { commands: nextCommands }, req);
+        return { synced: true, supported: true, globalEnabled };
+    } catch (e: any) {
+        return { synced: false, supported: false, globalEnabled: false, error: e?.message || String(e) };
+    }
+}
+
+router.get('/rules', async (req: HTTPRequest) => {
+    try {
+        const rules = await getReceptionRules();
+        const miotInfo = await inspectMiotIntercomCommands(req);
+        const merged: ReceptionRules = {
+            ...rules,
+            intercom_enter_keywords: miotInfo.supported && miotInfo.enterKeywords.length
+                ? miotInfo.enterKeywords
+                : rules.intercom_enter_keywords,
+            intercom_exit_keywords: miotInfo.supported && miotInfo.exitKeywords.length
+                ? miotInfo.exitKeywords
+                : rules.intercom_exit_keywords
+        };
+        return jsonResponse({
+            success: true,
+            data: merged,
+            miot_intercom: {
+                supported: miotInfo.supported,
+                global_enabled: miotInfo.globalEnabled
+            }
         });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/rules', async (req: HTTPRequest) => {
+    try {
+        const body = JSON.parse(getReqBodyText(req.body) || '{}');
+        const candidate = normalizeRules(body);
+        const syncRes = await syncMiotIntercomCommands(candidate, req);
+
+        if (candidate.mode === 'intercom' && !syncRes.synced) {
+            return jsonResponse({
+                success: false,
+                error: syncRes.error || '同步连续对讲指令到智能音箱插件失败'
+            }, 400);
+        }
+
+        const saved = await saveReceptionRules(candidate);
+        return jsonResponse({
+            success: true,
+            data: saved,
+            miot_intercom: {
+                supported: syncRes.supported,
+                global_enabled: syncRes.globalEnabled,
+                synced: syncRes.synced
+            }
+        });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+// ================= 统一对话历史留存（data/chat_history.json，上限 200 条） =================
+
+async function readJsonArrayFile(file: string): Promise<any[] | null> {
+    try {
+        const raw: any = await songloft.fs.readFile(file, { encoding: 'utf8' });
+        const text = typeof raw === 'string' ? raw : (raw ? new TextDecoder().decode(raw) : '');
+        if (!text.trim()) return [];
+        const parsed = JSON.parse(text);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return null;
+    }
+}
+
+async function readChatHistory(): Promise<ChatHistoryItem[]> {
+    if (chatHistoryCache) return chatHistoryCache;
+
+    for (const file of [CHAT_HISTORY_FILE, 'chat_history.json']) {
+        const parsed = await readJsonArrayFile(file);
+        if (parsed !== null) {
+            chatHistoryCache = parsed.slice(-CHAT_HISTORY_LIMIT);
+            return chatHistoryCache;
+        }
+    }
+
+    for (const legacyFile of [LEGACY_SENT_HISTORY_FILE, 'sent_history.json']) {
+        const legacy = await readJsonArrayFile(legacyFile);
+        if (legacy && legacy.length) {
+            const migrated: ChatHistoryItem[] = legacy
+                .filter(x => x && x.text && x.device_id)
+                .map(x => ({
+                    id: String(x.id || `sent_${x.timestamp}_${randId(4)}`),
+                    type: 'local',
+                    timestamp: normalizeTs(x.timestamp),
+                    account_id: String(x.account_id || ''),
+                    device_id: String(x.device_id || ''),
+                    device_name: String(x.device_name || ''),
+                    sender_id: String(x.sender_id || ''),
+                    sender_name: String(x.sender_name || ''),
+                    mode: x.mode === 'tts' ? 'tts' : 'voice',
+                    text: String(x.text || '')
+                }))
+                .slice(-CHAT_HISTORY_LIMIT);
+            chatHistoryCache = migrated;
+            await writeChatHistory(migrated).catch(() => {});
+            return chatHistoryCache;
+        }
+    }
+
+    chatHistoryCache = [];
+    return chatHistoryCache;
+}
+
+async function writeChatHistory(list: ChatHistoryItem[]): Promise<void> {
+    const trimmed = list.slice(-CHAT_HISTORY_LIMIT);
+    chatHistoryCache = trimmed;
+    const content = JSON.stringify(trimmed);
+    try {
+        await songloft.fs.writeFile(CHAT_HISTORY_FILE, content, { encoding: 'utf8' });
+    } catch {
+        try {
+            const fsAny = songloft.fs as any;
+            if (typeof fsAny.mkdir === 'function') {
+                await fsAny.mkdir('data');
+                await songloft.fs.writeFile(CHAT_HISTORY_FILE, content, { encoding: 'utf8' });
+                return;
+            }
+        } catch {}
+        await songloft.fs.writeFile('chat_history.json', content, { encoding: 'utf8' });
+    }
+}
+
+async function appendChatHistory(item: ChatHistoryItem): Promise<boolean> {
+    let added = false;
+    const task = chatHistoryWriteChain.then(async () => {
+        const list = [...(await readChatHistory())];
+        if (item.id && list.some(x => x && x.id === item.id)) return;
+        if (item.type === 'remote') {
+            const dup = list.some(x =>
+                x &&
+                x.type === 'remote' &&
+                String(x.device_id) === String(item.device_id) &&
+                x.text === item.text &&
+                Math.abs(Number(x.timestamp) - Number(item.timestamp)) <= 3000
+            );
+            if (dup) return;
+        }
+        list.push(item);
+        list.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+        await writeChatHistory(list);
+        added = true;
     });
-    intercomWriteChain = task.catch(error => {
-        songloft.log.error('[intercom] persist message failed: ' + String(error));
+    chatHistoryWriteChain = task.catch(err => {
+        songloft.log.warn('[chat-history] 写入失败: ' + String(err));
     });
     await task;
+    return added;
 }
 
-async function saveIntercomStatus(payload: any): Promise<void> {
-    if (!payload || typeof payload !== 'object') return;
-    const status: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY) || {};
-    const key = String(payload.account_id || '') + ':' + String(payload.device_id || '');
-    if (payload.active) {
-        status[key] = {
-            account_id: String(payload.account_id || ''),
-            device_id: String(payload.device_id || ''),
-            device_name: String(payload.device_name || ''),
-            active: true,
-            timestamp: Number(payload.timestamp) || Date.now(),
-        };
-    } else {
-        delete status[key];
+router.get('/history', async (req: HTTPRequest) => {
+    try {
+        await chatHistoryWriteChain;
+        const query = parseQuery(req.query);
+        if (query.client_id) {
+            updateClientPresence(String(query.client_id), String(query.active_device_id || ''));
+        }
+        const deviceId = String(query.device_id || '').trim();
+        const all = await readChatHistory();
+        const data = deviceId ? all.filter(item => String(item.device_id || '') === deviceId) : all;
+        return jsonResponse({ success: true, data: data.slice(-CHAT_HISTORY_LIMIT) });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
     }
-    await songloft.persistentStorage.set(INTERCOM_STATUS_KEY, status);
+});
+
+router.get('/sent-history', async (req: HTTPRequest) => {
+    try {
+        await chatHistoryWriteChain;
+        const query = parseQuery(req.query);
+        const deviceId = String(query.device_id || '').trim();
+        const all = (await readChatHistory()).filter(item => item.type === 'local');
+        const data = deviceId ? all.filter(item => String(item.device_id || '') === deviceId) : all;
+        return jsonResponse({ success: true, data: data.slice(-CHAT_HISTORY_LIMIT) });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/sent-history', async (req: HTTPRequest) => {
+    try {
+        const body = JSON.parse(getReqBodyText(req.body) || '{}');
+        const text = String(body.text || '').trim();
+        const deviceId = String(body.device_id || '').trim();
+        if (!text || !deviceId) {
+            return jsonResponse({ success: false, error: 'text and device_id required' }, 400);
+        }
+        const entry: ChatHistoryItem = {
+            id: String(body.id || `sent_${Date.now()}_${randId(6)}`),
+            type: 'local',
+            timestamp: normalizeTs(body.timestamp),
+            account_id: String(body.account_id || ''),
+            device_id: deviceId,
+            device_name: String(body.device_name || '小爱音箱'),
+            sender_id: String(body.sender_id || '').trim(),
+            sender_name: String(body.sender_name || '').trim().slice(0, 24),
+            mode: body.mode === 'tts' ? 'tts' : 'voice',
+            text
+        };
+        await appendChatHistory(entry);
+        return jsonResponse({ success: true, data: entry });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+// ================= 消息过滤、定向推送匹配与后端「。」打断 =================
+
+function stripLeadingPunct(text: string): string {
+    return String(text || '').replace(/^[\s，,。\.：:、！!？?]+/, '').trim();
 }
 
+function escapeRegExp(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractTargetAlias(
+    text: string,
+    aliases: string[],
+    mode: 'loose' | 'strict' | 'gei_only'
+): { targetAlias: string; content: string } {
+    const clean = stripLeadingPunct(text);
+    if (!clean || !aliases.length) return { targetAlias: '', content: clean };
+
+    for (const alias of aliases) {
+        const esc = escapeRegExp(alias);
+        let match: RegExpMatchArray | null = null;
+        if (mode === 'gei_only') {
+            match = clean.match(new RegExp(`^给\\s*${esc}(?:[\\s，,。\\.：:、！!？?]+|$)`))
+                || clean.match(new RegExp(`^给\\s*${esc}(.+)`));
+        } else if (mode === 'strict') {
+            match = clean.match(new RegExp(`^给\\s*${esc}`))
+                || clean.match(new RegExp(`^${esc}[\\s，,。\\.：:、！!？?]+`));
+        } else {
+            match = clean.match(new RegExp(`^(?:给\\s*)?${esc}`));
+        }
+        if (match) {
+            const matchedPrefix = clean.startsWith('给')
+                ? clean.match(new RegExp(`^给\\s*${esc}`))?.[0] || match[0]
+                : (clean.match(new RegExp(`^${esc}`))?.[0] || match[0]);
+            const rest = stripLeadingPunct(clean.slice(matchedPrefix.length));
+            return {
+                targetAlias: alias,
+                content: rest || clean
+            };
+        }
+    }
+    return { targetAlias: '', content: clean };
+}
+
+function parseKeywordModeMessage(
+    rawText: string,
+    prefixes: string[],
+    aliases: string[],
+    enableTargeted: boolean
+): { matched: boolean; content: string; targetAlias: string } {
+    const text = rawText.trim();
+    const sortedPrefixes = [...prefixes].filter(Boolean).sort((a, b) => b.length - a.length);
+    if (!text || !sortedPrefixes.length) return { matched: false, content: '', targetAlias: '' };
+
+    for (const kw of sortedPrefixes) {
+        if (text.startsWith(kw)) {
+            const afterKw = stripLeadingPunct(text.slice(kw.length));
+            if (!afterKw) return { matched: false, content: '', targetAlias: '' };
+            if (enableTargeted && aliases.length) {
+                const { targetAlias, content } = extractTargetAlias(afterKw, aliases, 'loose');
+                return { matched: true, content, targetAlias };
+            }
+            return { matched: true, content: afterKw, targetAlias: '' };
+        }
+    }
+
+    if (enableTargeted && aliases.length) {
+        for (const alias of aliases) {
+            const m = text.match(new RegExp(`^(?:给\\s*)?${escapeRegExp(alias)}[\\s，,：:]*`));
+            if (!m) continue;
+            const afterAlias = text.slice(m[0].length);
+            for (const kw of sortedPrefixes) {
+                if (afterAlias.startsWith(kw)) {
+                    const rest = stripLeadingPunct(afterAlias.slice(kw.length));
+                    if (!rest) return { matched: false, content: '', targetAlias: '' };
+                    return { matched: true, content: rest, targetAlias: alias };
+                }
+            }
+        }
+    }
+
+    return { matched: false, content: '', targetAlias: '' };
+}
+
+async function resolveAccountIdForDevice(deviceId: string): Promise<string> {
+    const did = String(deviceId || '').trim();
+    if (!did) return '';
+    if (deviceAccountMap[did] && Date.now() - deviceAccountFetchedAt < 10 * 60 * 1000) {
+        return deviceAccountMap[did];
+    }
+    try {
+        const json = await fetchMiotApi('/api/v1/jsplugin/miot/mina/devices', 'GET');
+        const accounts: any[] = Array.isArray(json?.data) ? json.data : [];
+        for (const acc of accounts) {
+            const aid = String(acc?.account_id || '').trim();
+            const devs: any[] = Array.isArray(acc?.devices) ? acc.devices : [];
+            for (const d of devs) {
+                if (d?.deviceID && aid) deviceAccountMap[String(d.deviceID)] = aid;
+            }
+        }
+        deviceAccountFetchedAt = Date.now();
+        return deviceAccountMap[did] || '';
+    } catch {
+        return deviceAccountMap[did] || '';
+    }
+}
+
+async function interruptXiaoAiBackend(accountId: string, deviceId: string): Promise<void> {
+    const did = String(deviceId || '').trim();
+    if (!did) return;
+    const now = Date.now();
+    if (now - (lastBackendInterruptByDevice[did] || 0) < 2000) return;
+    lastBackendInterruptByDevice[did] = now;
+
+    const aid = String(accountId || '').trim() || await resolveAccountIdForDevice(did);
+    if (!aid) return;
+
+    try {
+        await fetchMiotApi('/api/v1/jsplugin/miot/mina/tts', 'POST', {
+            account_id: aid,
+            device_id: did,
+            text: '。'
+        });
+    } catch (e) {
+        songloft.log.warn('[interrupt] 后端打断小爱失败: ' + String(e));
+    }
+}
+
+function markIncomingSeen(key: string): boolean {
+    if (seenIncomingKeys.has(key)) return false;
+    seenIncomingKeys.add(key);
+    if (seenIncomingKeys.size > 300) {
+        const oldest = seenIncomingKeys.values().next().value;
+        if (oldest) seenIncomingKeys.delete(oldest);
+    }
+    return true;
+}
+
+async function handleIncomingRemoteMessage(input: {
+    source: 'webhook' | 'intercom';
+    id?: string;
+    timestamp: number;
+    account_id: string;
+    device_id: string;
+    device_name: string;
+    text: string;
+}): Promise<void> {
+    const rules = await getReceptionRules();
+    if (input.source === 'webhook' && rules.mode === 'intercom') return;
+    if (input.source === 'intercom' && rules.mode !== 'intercom') return;
+
+    const rawText = String(input.text || '').trim();
+    const deviceId = String(input.device_id || '').trim();
+    if (!rawText || !deviceId) return;
+
+    // 过滤触屏音箱静默下发的「退出」（同时兼容旧的「返回桌面」）
+    const cleanForIgnore = rawText.replace(/[。！!？?.\s]/g, '');
+    if (rules.ignore_back_home && (cleanForIgnore === '退出' || cleanForIgnore === '返回桌面')) {
+        return;
+    }
+
+    const ts = normalizeTs(input.timestamp);
+    if (!markIncomingSeen(`${input.source}:${deviceId}:${ts}:${rawText}`)) return;
+
+    const pushDevices = rules.targeted_push ? await listPushDevices() : [];
+    const aliasList = Array.from(
+        new Set(pushDevices.map(d => String(d.deviceName || '').trim()).filter(Boolean))
+    ).sort((a, b) => b.length - a.length);
+
+    let finalContent = rawText;
+    let targetAlias = '';
+
+    if (rules.mode === 'keyword') {
+        const parsed = parseKeywordModeMessage(rawText, rules.keyword_prefixes, aliasList, rules.targeted_push);
+        if (!parsed.matched) return;
+        finalContent = parsed.content;
+        targetAlias = parsed.targetAlias;
+    } else if (rules.mode === 'intercom') {
+        if (rules.targeted_push && aliasList.length) {
+            const extracted = extractTargetAlias(rawText, aliasList, 'strict');
+            finalContent = extracted.content;
+            targetAlias = extracted.targetAlias;
+        }
+    } else {
+        if (rules.targeted_push && aliasList.length) {
+            const extracted = extractTargetAlias(rawText, aliasList, 'gei_only');
+            finalContent = extracted.content;
+            targetAlias = extracted.targetAlias;
+        }
+    }
+
+    // 单句口令命中 & 连续对讲模式：仅当没有前端停留在当前音箱界面时，由后端发「。」打断小爱；
+    // 若前端正打开并停留在当前音箱，跳过「。」，交由前端弹出气泡后自动回复「收到」。
+    if (rules.mode === 'keyword' || rules.mode === 'intercom') {
+        if (!isDeviceActivelyViewed(deviceId)) {
+            interruptXiaoAiBackend(input.account_id, deviceId).catch(() => {});
+        }
+    }
+
+    const added = await appendChatHistory({
+        id: input.id || `remote_${deviceId}_${ts}_${randId(4)}`,
+        type: 'remote',
+        timestamp: ts,
+        account_id: input.account_id || '',
+        device_id: deviceId,
+        device_name: input.device_name || '',
+        mode: rules.mode,
+        target_alias: targetAlias,
+        text: finalContent
+    });
+    if (!added) return;
+
+    const aliases = await getSpeakerAliases();
+    const displaySpeaker = (deviceId && aliases[deviceId]) || input.device_name;
+
+    await sendPushNotification(
+        {
+            title: displaySpeaker ? `${displaySpeaker}` : '远程呼唤',
+            body: finalContent,
+            tag: `xiaoai-${deviceId}-${ts}`,
+            url: '/api/v1/jsplugin/remote-caller/'
+        },
+        targetAlias ? { deviceName: targetAlias } : undefined
+    );
+}
+
+// ================= miot Webhook 自动注册与接收 =================
+
+async function syncMiotWebhook(patToken: string): Promise<void> {
+    const hostUrl = (await songloft.plugin.getHostUrl()).replace(/\/$/, '');
+    const hooksApi = `${hostUrl}/api/v1/jsplugin/miot/api/conversation/webhooks`;
+    const targetUrl = `${hostUrl}/api/v1/jsplugin/remote-caller/webhook?access_token=${encodeURIComponent(patToken)}`;
+    const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${patToken}`
+    };
+
+    try {
+        const listRes = await fetch(hooksApi, { method: 'GET', headers });
+        if (!listRes.ok) return;
+        const listJson: any = await listRes.json().catch(() => null);
+        const oldHooks = (Array.isArray(listJson?.data) ? listJson.data : [])
+            .filter((h: any) => h && h.name === WEBHOOK_NAME);
+
+        if (oldHooks.length === 1 && oldHooks[0].url === targetUrl) return;
+
+        for (const old of oldHooks) {
+            if (!old?.id) continue;
+            const del = await fetch(`${hooksApi}/${encodeURIComponent(old.id)}`, { method: 'DELETE', headers }).catch(() => null);
+            if (!del || !del.ok) {
+                await fetch(`${hooksApi}?id=${encodeURIComponent(old.id)}`, { method: 'DELETE', headers }).catch(() => null);
+            }
+        }
+
+        await fetch(hooksApi, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ name: WEBHOOK_NAME, url: targetUrl })
+        });
+    } catch (e) {
+        songloft.log.warn('[webhook] 自动同步失败: ' + String(e));
+    }
+}
+
+router.post('/webhook', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body) || '{}');
+        const list: any[] = Array.isArray(payload.messages) ? payload.messages : [];
+
+        for (const item of list) {
+            const deviceId = String(item?.device_id || payload.device_id || '').trim();
+            const deviceName = String(item?.device_name || payload.device_name || '').trim();
+            const accountId = String(item?.account_id || payload.account_id || '').trim();
+            const ts = normalizeTs(item?.message?.timestamp_ms || item?.timestamp);
+            const answers: any[] = Array.isArray(item?.message?.response?.answer)
+                ? item.message.response.answer
+                : [];
+            const text = String(answers.find((a: any) => a?.question)?.question || item?.query || '').trim();
+
+            if (!text || !deviceId) continue;
+
+            await handleIncomingRemoteMessage({
+                source: 'webhook',
+                timestamp: ts,
+                account_id: accountId,
+                device_id: deviceId,
+                device_name: deviceName,
+                text
+            });
+        }
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        songloft.log.warn('[webhook] 推送处理失败: ' + String(e));
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+// ================= Web Push 订阅、设备管理与测试路由 =================
 
 router.get('/push/config', async () => {
     try {
@@ -87,33 +895,60 @@ router.get('/push/config', async () => {
 
 router.post('/push/subscribe', async (req: HTTPRequest) => {
     try {
+        const savedPat = await getValidSavedPat();
+        if (!savedPat) {
+            return jsonResponse({ success: false, error: '版本已更新，请先回 Songloft 重新创建 PWA' }, 400);
+        }
         const payload = JSON.parse(getReqBodyText(req.body));
-        await savePushSubscription(payload);
-        return jsonResponse({ success: true });
-    } catch (e: any) {
-        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
-    }
-});
-
-router.post('/push/unsubscribe', async (req: HTTPRequest) => {
-    try {
-        const payload = JSON.parse(getReqBodyText(req.body));
-        await removePushSubscription(String(payload.endpoint || ''));
-        return jsonResponse({ success: true });
-    } catch (e: any) {
-        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
-    }
-});
-
-router.get('/push/status', async () => {
-    try {
-        return jsonResponse({
-            success: true,
-            subscriptionCount: await getPushSubscriptionCount(),
-            vapidConfigured: !!(await getVapidPublicKey())
+        await savePushSubscription({
+            endpoint: payload.endpoint,
+            expirationTime: payload.expirationTime ?? null,
+            keys: payload.keys,
+            meta: {
+                clientId: String(payload.client_id || '').trim(),
+                deviceName: String(payload.device_name || '').trim(),
+                osInfo: String(payload.os_info || '').trim()
+            }
         });
+        await syncMiotWebhook(savedPat.token);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+router.get('/push/devices', async () => {
+    try {
+        const devices = await listPushDevices();
+        return jsonResponse({ success: true, data: devices, count: devices.length });
     } catch (e: any) {
         return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/push/devices/rename', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body) || '{}');
+        const ok = await renamePushDevice({
+            id: String(payload.id || ''),
+            clientId: String(payload.client_id || ''),
+            deviceName: String(payload.device_name || '')
+        });
+        if (!ok) return jsonResponse({ success: false, error: '未找到设备或名称无效' }, 400);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
+    }
+});
+
+router.post('/push/devices/remove', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body) || '{}');
+        const ok = await removePushDeviceById(String(payload.id || ''));
+        if (!ok) return jsonResponse({ success: false, error: '未找到要移除的设备' }, 404);
+        return jsonResponse({ success: true });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
     }
 });
 
@@ -137,54 +972,15 @@ router.post('/push/test', async (req: HTTPRequest) => {
     }
 });
 
-router.get('/messages', async (req: HTTPRequest) => {
-    try {
-        await intercomWriteChain;
-        const query = parseQuery(req.query);
-        const limit = Math.max(1, Math.min(20, Number(query.limit) || 20));
-        const since = Math.max(0, Number(query.since) || 0);
-        const deviceId = String(query.device_id || '');
-        const stored: any = await songloft.persistentStorage.get(INTERCOM_MESSAGES_KEY);
-        const messages: any[] = Array.isArray(stored) ? stored : [];
-        const data = messages.filter(item =>
-            (!since || Number(item.timestamp) > since) &&
-            (!deviceId || item.device_id === deviceId)
-        ).slice(-limit);
-        return jsonResponse({ success: true, data, count: data.length });
-    } catch (e: any) {
-        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
-    }
-});
+// ================= 音频转码与触屏音箱静默退出 =================
 
-router.get('/intercom/status', async () => {
-    try {
-        const stored: any = await songloft.persistentStorage.get(INTERCOM_STATUS_KEY);
-        return jsonResponse({ success: true, data: stored || {} });
-    } catch (e: any) {
-        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
-    }
-});
-
-// 缓存 static/silence.mp3 字节流，避免每次重复读盘解码
 let cachedSilenceBytes: Uint8Array | null = null;
-// 记录上一次的停止播放与退桌面定时器，防止连续发送时误停新语音
 let stopPlayTimer: any = null;
 let backHomeTimer: any = null;
 
-// 缓存各小米账号的 micoapi serviceToken（30 分钟有效）
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 const UBUS_URL = 'https://api2.mina.mi.com/remote/ubus';
 const micoTokenCache: Record<string, { userId: string; serviceToken: string; ts: number }> = {};
-
-function getReqBodyText(body: any): string {
-    if (!body) return "";
-    if (typeof body === 'string') return body;
-    try {
-        return new TextDecoder().decode(body);
-    } catch (e) {
-        return "";
-    }
-}
 
 function base64ToBytes(b64: string): Uint8Array {
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -243,12 +1039,10 @@ async function getSilenceBytes(): Promise<Uint8Array | null> {
         cachedSilenceBytes = typeof raw === 'string' ? base64ToBytes(raw) : new Uint8Array(raw);
         return cachedSilenceBytes;
     } catch (e) {
-        songloft.log.warn("读取 static/silence.mp3 失败，将跳过静音拼接: " + e);
+        songloft.log.warn('读取 static/silence.mp3 失败，将跳过静音拼接: ' + e);
         return null;
     }
 }
-
-// ================= 触屏音箱识别 & 静默「返回桌面」 =================
 
 function isTouchScreenSpeaker(hardware: string, deviceName: string): boolean {
     const hw = String(hardware || '').trim().toUpperCase();
@@ -256,13 +1050,6 @@ function isTouchScreenSpeaker(hardware: string, deviceName: string): boolean {
     if (/^(LX04|X06|X08|X10)/.test(hw)) return true;
     if (/触屏|家庭屏/.test(name)) return true;
     return false;
-}
-
-function randId(n: number): string {
-    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-    let s = '';
-    for (let i = 0; i < n; i++) s += chars[Math.floor(Math.random() * chars.length)];
-    return s;
 }
 
 function extractCookieValue(headers: any, name: string): string {
@@ -273,12 +1060,12 @@ function extractCookieValue(headers: any, name: string): string {
             const arr = headers.getSetCookie();
             if (Array.isArray(arr) && arr.length) list = arr;
         }
-    } catch (e) {}
+    } catch {}
     if (!list.length) {
         try {
             const v = typeof headers.get === 'function' ? headers.get('Set-Cookie') : '';
             if (v) list = [v];
-        } catch (e) {}
+        } catch {}
     }
     for (const item of list) {
         const parts = String(item).split(';');
@@ -296,7 +1083,7 @@ function extractCookieValue(headers: any, name: string): string {
 async function exchangeMicoServiceToken(passToken: string, userId: string): Promise<string | null> {
     const g = globalThis as any;
     if (typeof g.__go_crypto_sha1 !== 'function' || typeof g.__go_buffer_to_string !== 'function') {
-        songloft.log.warn("宿主缺少 SHA1 加密原语，无法换取 micoapi token");
+        songloft.log.warn('宿主缺少 SHA1 加密原语，无法换取 micoapi token');
         return null;
     }
 
@@ -315,7 +1102,7 @@ async function exchangeMicoServiceToken(passToken: string, userId: string): Prom
     });
     const raw1 = (await r1.text()).replace(/&&&START&&&/g, '').trim();
     let d: any = null;
-    try { d = JSON.parse(raw1); } catch (e) {}
+    try { d = JSON.parse(raw1); } catch {}
     if (!d || String(d.code || '0') !== '0' || !d.location) return null;
 
     const ssec = String(d.ssecurity || '');
@@ -362,7 +1149,7 @@ async function getMicoAuth(hostUrl: string, pluginToken: string, accountId: stri
         micoTokenCache[cacheKey] = { userId, serviceToken, ts: Date.now() };
         return { userId, serviceToken };
     } catch (e) {
-        songloft.log.warn("获取小米云凭据失败: " + e);
+        songloft.log.warn('获取小米云凭据失败: ' + e);
         return null;
     }
 }
@@ -376,7 +1163,7 @@ async function sendSilentBackToHome(hostUrl: string, pluginToken: string, accoun
             'deviceId=' + encodeURIComponent(deviceId),
             'method=ai_service',
             'path=mibrain',
-            'message=' + encodeURIComponent(JSON.stringify({ tts: 0, nlp: 1, nlp_text: '返回桌面' })),
+            'message=' + encodeURIComponent(JSON.stringify({ tts: 0, nlp: 1, nlp_text: '退出' })),
             'requestId=' + encodeURIComponent('app_ios_' + randId(30))
         ].join('&');
 
@@ -399,15 +1186,15 @@ async function sendSilentBackToHome(hostUrl: string, pluginToken: string, accoun
 
             const text = await resp.text();
             let data: any = null;
-            try { data = JSON.parse(text); } catch (e) {}
+            try { data = JSON.parse(text); } catch {}
 
             const ok = resp.status >= 200 && resp.status < 300 && (data?.code === 0 || data?.code === '0');
             if (!ok) {
-                songloft.log.warn(`触屏「返回桌面」未受理: HTTP ${resp.status} / ${text.slice(0, 200)}`);
+                songloft.log.warn(`触屏「退出」未受理: HTTP ${resp.status} / ${text.slice(0, 200)}`);
             }
             return ok;
         } catch (err) {
-            songloft.log.warn("触屏「返回桌面」请求异常: " + err);
+            songloft.log.warn('触屏「退出」请求异常: ' + err);
             return false;
         }
     }
@@ -425,11 +1212,9 @@ async function stopSpeakerPlayback(hostUrl: string, headers: Record<string, stri
             })
         });
     } catch (err) {
-        songloft.log.error("停止小爱音箱循环播放失败: " + err);
+        songloft.log.error('停止小爱音箱循环播放失败: ' + err);
     }
 }
-
-// ================= 路由处理 =================
 
 router.post('/upload', async (req) => {
     try {
@@ -446,12 +1231,10 @@ router.post('/upload', async (req) => {
 
         if (!base64Str) return jsonResponse({ error: '未找到 audio_base64 字段' }, 400);
 
-        // 1. 自动识别 iPhone (MP4/AAC) 与 PC/Android (WebM/Opus) 容器并落盘
         const isMp4 = base64Str.slice(4, 12).includes('ZnR5c');
         const rawFile = isMp4 ? 'voice_raw.m4a' : 'voice_raw.webm';
         await songloft.fs.writeFile(rawFile, base64Str, { encoding: 'base64' });
 
-        // 2. 单次转码为与 silence.mp3 完全同规格的无头 MP3 帧流
         const execRes: any = await songloft.command.exec('ffmpeg', [
             '-y',
             '-i', rawFile,
@@ -470,7 +1253,6 @@ router.post('/upload', async (req) => {
             throw new Error('ffmpeg 转码失败');
         }
 
-        // 3. 在内存中将录音 MP3 与 3 秒静音 MP3 拼接并输出到 static/voice.mp3
         const rawBodyMp3: any = await songloft.fs.readFile('voice_body.mp3', { encoding: 'base64' });
         const bodyBytes = typeof rawBodyMp3 === 'string' ? base64ToBytes(rawBodyMp3) : new Uint8Array(rawBodyMp3);
         const silenceBytes = await getSilenceBytes();
@@ -492,7 +1274,6 @@ router.post('/upload', async (req) => {
             return jsonResponse({ success: true, url: mp3Url });
         }
 
-        // 4. 触发小爱音箱播放
         const token = await songloft.plugin.getToken();
         const headers = {
             'Content-Type': 'application/json',
@@ -509,7 +1290,6 @@ router.post('/upload', async (req) => {
             })
         });
 
-        // 5. 定时停止：所有音箱先执行 player/stop 保证停播；触屏音箱停播后再静默「返回桌面」
         const isScreen = isTouchScreenSpeaker(hardware, deviceName);
         if (stopPlayTimer) {
             clearTimeout(stopPlayTimer);
@@ -533,28 +1313,49 @@ router.post('/upload', async (req) => {
         }, durationMs + 1500);
 
         return jsonResponse({ success: true });
-
     } catch (e: any) {
-        songloft.log.error("转码处理失败: " + e.toString());
+        songloft.log.error('转码处理失败: ' + e.toString());
         return jsonResponse({ success: false, error: e.toString() }, 500);
     }
 });
 
 function onInit(): void {
-    songloft.comm.onMessage('miot.intercom.message', async (payload, from) => {
+    songloft.comm.onMessage('miot.intercom.message', async (payload: any, from: string) => {
         if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
-        await appendIntercomMessage(payload);
+        await handleIncomingRemoteMessage({
+            source: 'intercom',
+            id: String(payload?.id || ''),
+            timestamp: normalizeTs(payload?.timestamp),
+            account_id: String(payload?.account_id || ''),
+            device_id: String(payload?.device_id || ''),
+            device_name: String(payload?.device_name || ''),
+            text: String(payload?.text || payload?.query || '').trim()
+        });
         return { stored: true };
     });
-    songloft.comm.onMessage('miot.intercom.mode', async (payload, from) => {
+
+    songloft.comm.onMessage('miot.intercom.mode', async (_payload: any, from: string) => {
         if (from !== 'miot') throw new Error('untrusted intercom sender: ' + from);
-        await saveIntercomStatus(payload);
-        return { stored: true };
+        return { ok: true };
     });
+
+    setTimeout(async () => {
+        await readChatHistory().catch(() => {});
+        if ((await getPushSubscriptionCount()) > 0) {
+            const savedPat = await getValidSavedPat();
+            if (savedPat) await syncMiotWebhook(savedPat.token);
+        }
+    }, 3000);
     songloft.log.info('remote-caller initialized');
 }
-function onDeinit(): void { songloft.log.info('remote-caller deinitialized'); }
-function onHTTPRequest(req: HTTPRequest): HTTPResponse | Promise<HTTPResponse> { return router.handle(req); }
+
+function onDeinit(): void {
+    songloft.log.info('remote-caller deinitialized');
+}
+
+function onHTTPRequest(req: HTTPRequest): HTTPResponse | Promise<HTTPResponse> {
+    return router.handle(req);
+}
 
 // @ts-expect-error
 globalThis.onInit = onInit;
