@@ -19,7 +19,7 @@
     "net"
   ],
   "updateUrl": "https://raw.githubusercontent.com/iamcool666/songloft-remote-caller/main/manifest.json",
-  "entryHash": "",
-  "zipHash": "",
+  "entryHash": "7ef555dfbdd71d5db06ef748ffe18ef036fdcefd3a97d106cb39c5cbf6d2bd92",
+  "zipHash": "14adfa39e2c11a69964e7a1e82f1083cb2a87d0d9297ba504626d484a334ae35",
   "releaseSource": "92720fddf2755233ae6fa8ad6109b220e396326c"
 }
