@@ -2837,7 +2837,25 @@
                 }
             }
 
+            async function clearUnreadAppBadge() {
+                try {
+                    if (typeof navigator.clearAppBadge === 'function') {
+                        await navigator.clearAppBadge();
+                    }
+                } catch (error) {
+                    console.warn('清除桌面角标失败:', error);
+                }
+                try {
+                    const registration = await navigator.serviceWorker?.getRegistration('/api/v1/jsplugin/remote-caller/static/');
+                    const worker = navigator.serviceWorker?.controller || registration?.active;
+                    worker?.postMessage({ type: 'remote-caller-clear-unread-badge' });
+                } catch (error) {
+                    console.warn('同步未读角标状态失败:', error);
+                }
+            }
+
             function syncOnForeground() {
+                if (document.visibilityState === 'visible') clearUnreadAppBadge();
                 reportPresence(true);
                 fetchChatHistory();
                 fetchPushDevices();

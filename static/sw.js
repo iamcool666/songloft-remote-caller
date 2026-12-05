@@ -1,18 +1,66 @@
 const PUSH_DIAGNOSTICS_DB = 'remote-caller-push-diagnostics';
 const PUSH_DIAGNOSTICS_STORE = 'events';
+const PUSH_BADGE_STORE = 'badge-state';
 
 function openDiagnosticsDb() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(PUSH_DIAGNOSTICS_DB, 1);
+    const request = indexedDB.open(PUSH_DIAGNOSTICS_DB, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(PUSH_DIAGNOSTICS_STORE)) {
         db.createObjectStore(PUSH_DIAGNOSTICS_STORE, { keyPath: 'id', autoIncrement: true });
       }
+      if (!db.objectStoreNames.contains(PUSH_BADGE_STORE)) {
+        db.createObjectStore(PUSH_BADGE_STORE, { keyPath: 'key' });
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('IndexedDB open failed'));
   });
+}
+
+async function updateUnreadBadgeCount(increment = 0) {
+  const db = await openDiagnosticsDb();
+  const count = await new Promise((resolve, reject) => {
+    const tx = db.transaction(PUSH_BADGE_STORE, 'readwrite');
+    const store = tx.objectStore(PUSH_BADGE_STORE);
+    const request = store.get('unread');
+    let nextCount = 0;
+    request.onsuccess = () => {
+      const current = Math.max(0, Number(request.result?.count) || 0);
+      nextCount = Math.max(0, current + increment);
+      store.put({ key: 'unread', count: nextCount });
+    };
+    request.onerror = () => reject(request.error || new Error('Unread badge read failed'));
+    tx.oncomplete = () => resolve(nextCount);
+    tx.onerror = () => reject(tx.error || new Error('Unread badge update failed'));
+    tx.onabort = () => reject(tx.error || new Error('Unread badge update aborted'));
+  });
+  db.close();
+  return count;
+}
+
+async function applyUnreadBadge(count) {
+  if (!self.navigator || typeof self.navigator.setAppBadge !== 'function') return false;
+  try {
+    if (count > 0) await self.navigator.setAppBadge(count);
+    else await self.navigator.clearAppBadge();
+    return true;
+  } catch (error) {
+    console.warn('[remote-caller] cannot update app badge:', error);
+    return false;
+  }
+}
+
+async function incrementUnreadBadge() {
+  const count = await updateUnreadBadgeCount(1);
+  await applyUnreadBadge(count);
+  return count;
+}
+
+async function clearUnreadBadge() {
+  await updateUnreadBadgeCount(-Number.MAX_SAFE_INTEGER);
+  await applyUnreadBadge(0);
 }
 
 async function recordPushDiagnostic(stage, detail = '') {
@@ -60,6 +108,12 @@ async function readPushDiagnostics() {
 }
 
 self.addEventListener('message', event => {
+  if (event.data?.type === 'remote-caller-clear-unread-badge') {
+    event.waitUntil(clearUnreadBadge().catch(error =>
+      console.error('[remote-caller] cannot clear unread badge:', error)
+    ));
+    return;
+  }
   if (event.data?.type !== 'remote-caller-get-push-diagnostics') return;
   const port = event.ports?.[0];
   if (!port) return;
@@ -123,6 +177,13 @@ self.addEventListener('push', event => {
       await diagnostic('showNotification 已成功', 'Promise 已完成；当前同 tag 通知数：' +
         (visibleCount === null ? '无法读取' : visibleCount));
       const windows = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const appIsVisible = windows.some(client => client.visibilityState === 'visible');
+      if (appIsVisible) {
+        await clearUnreadBadge();
+      } else {
+        const unreadCount = await incrementUnreadBadge();
+        await diagnostic('更新桌面角标', '当前未读消息数：' + unreadCount);
+      }
       for (const client of windows) {
         client.postMessage({ type: 'remote-caller-push-received', visibleCount });
       }
