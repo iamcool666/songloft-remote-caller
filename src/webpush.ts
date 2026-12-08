@@ -435,7 +435,7 @@ export async function getPushSubscriptionCount(): Promise<number> {
 
 export async function sendPushNotification(
   data: { title: string; body: string; tag: string; url: string },
-  target?: string | { endpoint?: string; deviceName?: string }
+  target?: string | { endpoint?: string; deviceName?: string; excludeClientIds?: string[] }
 ): Promise<PushDeliveryResult> {
   const allSubscriptions: PushSubscription[] = (await songloft.persistentStorage.get(SUBSCRIPTIONS_KEY) as any) || [];
   const targetEndpoint = typeof target === 'string' ? target : (target?.endpoint || '');
@@ -454,6 +454,17 @@ export async function sendPushNotification(
       return actualName === targetDeviceName;
     });
     subscriptions = matched.length ? matched : allSubscriptions;
+  }
+
+  // 非单机手动测试时，跳过当前正打开页面的设备
+  if (!targetEndpoint && typeof target === 'object' && Array.isArray(target?.excludeClientIds) && target.excludeClientIds.length) {
+    const excludeSet = new Set(target.excludeClientIds.map(id => String(id || '').trim()).filter(Boolean));
+    if (excludeSet.size > 0) {
+      subscriptions = subscriptions.filter(item => {
+        const cid = String(item.meta?.clientId || '').trim();
+        return !cid || !excludeSet.has(cid);
+      });
+    }
   }
 
   const result: PushDeliveryResult = { subscriptions: subscriptions.length, accepted: 0, failed: 0, staleRemoved: 0, details: [], deliveries: [] };

@@ -1942,6 +1942,138 @@
             -webkit-overflow-scrolling: touch;
             touch-action: pan-y;
         }
+
+        /* ================= 未读提醒（样式 B：气泡底行 + 菜单红点 + 历史角标） ================= */
+        .bot-bubble-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 2px 6px;
+            margin-top: 4px;
+            line-height: 1.2;
+        }
+        .bot-bubble-footer:not(.has-meta) {
+            display: none;
+        }
+        #bot-reply-unread {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            font-size: 10px;
+            font-weight: 800;
+            color: #e53935;
+            white-space: nowrap;
+        }
+        #bot-reply-unread:empty {
+            display: none;
+        }
+        #bot-reply-unread::before {
+            content: '';
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: #e53935;
+            flex-shrink: 0;
+        }
+        @media (prefers-color-scheme: dark) {
+            html:not(.is-iframe) #bot-reply-unread {
+                color: #ff6b6b;
+            }
+            html:not(.is-iframe) #bot-reply-unread::before {
+                background: #ff6b6b;
+            }
+        }
+        #bot-reply-time {
+            margin-top: 0;
+            margin-left: auto;
+        }
+        .mascot-unread-dot {
+            display: none;
+            position: absolute;
+            top: -3px;
+            right: -3px;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #ff3b30;
+            border: 2px solid var(--md-surface);
+            box-sizing: border-box;
+            pointer-events: none;
+        }
+        .mascot-unread-dot.show {
+            display: block;
+        }
+        .shortcut-right {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .menu-unread-badge {
+            display: none;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 5px;
+            border-radius: 99px;
+            background: #ff3b30;
+            color: #fff;
+            font-size: 11px;
+            font-weight: 800;
+            line-height: 18px;
+            text-align: center;
+            box-sizing: border-box;
+        }
+        .menu-unread-badge.show {
+            display: inline-block;
+        }
+        .history-scope-btn {
+            position: relative;
+        }
+        .history-scope-btn.has-other-unread::after {
+            content: '';
+            position: absolute;
+            top: -3px;
+            right: -3px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ff3b30;
+            border: 1.5px solid var(--md-primary);
+            box-sizing: border-box;
+        }
+        /* ================= 关于弹窗 · 特别鸣谢卡片 ================= */
+        .about-thanks-card {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 11px 12px;
+            border-radius: 14px;
+            border: 1.5px solid var(--md-primary);
+            background: var(--md-surface-container, var(--md-surface-container-lowest));
+            font-size: 12px;
+            line-height: 1.55;
+            color: var(--md-on-surface-variant);
+            box-shadow: 0 3px 10px rgba(65, 95, 145, 0.12);
+        }
+        .about-thanks-icon {
+            font-size: 18px;
+            line-height: 1.2;
+            flex-shrink: 0;
+        }
+        .about-thanks-card strong {
+            color: var(--md-on-surface);
+        }
+        .about-thanks-link {
+            color: var(--md-primary);
+            font-weight: 900;
+            text-decoration: underline;
+            text-underline-offset: 2px;
+            margin: 0 2px;
+            touch-action: manipulation;
+        }
+        .about-thanks-link:active {
+            opacity: 0.65;
+        }
     </style>
 </head>
 <body>
@@ -1956,7 +2088,10 @@
                 <div class="bot-bubble is-empty">
                     <span id="bot-mouth-icon"></span>
                     <span id="bot-reply-text"></span>
-                    <div id="bot-reply-time"></div>
+                    <div class="bot-bubble-footer" id="bot-bubble-footer">
+                        <span id="bot-reply-unread"></span>
+                        <span id="bot-reply-time"></span>
+                    </div>
                 </div>
             </div>
 
@@ -2058,6 +2193,7 @@
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="var(--md-primary)">
                                 <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>
                             </svg>
+                            <span class="mascot-unread-dot" id="mascot-unread-dot"></span>
                         </div>
                         <img src="static/icon.svg" class="mascot-inner" id="mascot-inner" alt="mascot">
                     </div>
@@ -2101,7 +2237,10 @@
                         <span class="material-symbols-outlined">history</span>
                         <span>对话历史</span>
                     </div>
-                    <span class="material-symbols-outlined arrow">chevron_right</span>
+                    <div class="shortcut-right">
+                        <span class="menu-unread-badge" id="menu-history-badge"></span>
+                        <span class="material-symbols-outlined arrow">chevron_right</span>
+                    </div>
                 </button>
                 <button class="shortcut-btn" id="btn-shortcut-pwa">
                     <div class="btn-left">
@@ -2150,6 +2289,15 @@
             </div>
             <div class="notify-body">
                 <div class="notify-banner" id="notify-banner">正在检查通知状态…</div>
+                <div class="rule-switch-card" style="padding:10px 12px;">
+                    <label class="rule-check-row">
+                        <input type="checkbox" id="notify-mute-when-open" checked>
+                        <div>
+                            <div class="rule-mode-title" style="font-size:13px;">界面打开时不推送</div>
+                            <div class="rule-mode-desc">页面正在前台打开时，不向该手机推送系统通知<br>（其他锁屏手机仍正常接收）。</div>
+                        </div>
+                    </label>
+                </div>
                 <div class="notify-section-head" id="notify-devices-title">已绑定的设备</div>
                 <div class="notify-device-list" id="notify-device-list">
                     <div style="padding:10px 0; font-size:12px; color:var(--md-on-surface-variant);">加载中…</div>
@@ -2206,23 +2354,14 @@
             </div>
             <div class="rules-body">
                 <!-- 模式 1：全部接收 -->
-                <div class="rule-mode-card" id="rule-card-all">
+                <div class="rule-mode-card active" id="rule-card-all">
                     <label class="rule-mode-head">
-                        <input type="radio" name="reception_mode" value="all">
+                        <input type="radio" name="reception_mode" value="all" checked>
                         <div>
                             <div class="rule-mode-title">全部接收</div>
-                            <div class="rule-mode-desc">接收对小爱说的所有内容；前端打开且停留在当前音箱时自动回复「收到」。</div>
+                            <div class="rule-mode-desc">接收对小爱说的所有内容。</div>
                         </div>
                     </label>
-                    <div class="rule-mode-extra">
-                        <label class="rule-check-row">
-                            <input type="checkbox" id="rule-ignore-back-home" checked>
-                            <div>
-                                <div class="rule-mode-title" style="font-size:13px;">自动忽略「退出」</div>
-                                <div class="rule-mode-desc">过滤触屏音箱播完原音后静默下发的退出指令。</div>
-                            </div>
-                        </label>
-                    </div>
                 </div>
 
                 <!-- 模式 2：单句口令 -->
@@ -2231,14 +2370,14 @@
                         <input type="radio" name="reception_mode" value="keyword">
                         <div>
                             <div class="rule-mode-title">单句口令</div>
-                            <div class="rule-mode-desc">仅接收以口令开头的话（如「发信息 晚上买水果」），未打开当前音箱界面时后端自动打断小爱。</div>
+                            <div class="rule-mode-desc">仅接收以口令开头的话（如「发信息 买水果」）。</div>
                         </div>
                     </label>
                     <div class="rule-mode-extra">
                         <div class="rule-sub-label">触发口令</div>
                         <div class="rule-tags-wrap" id="rule-keyword-tags"></div>
                         <div class="rule-add-row">
-                            <input type="text" id="rule-keyword-input" class="rule-add-input" maxlength="20" placeholder="输入新口令，如：传话">
+                            <input type="text" id="rule-keyword-input" class="rule-add-input" maxlength="20" placeholder="输入新口令，如：发消息">
                             <button type="button" class="rule-add-btn" id="btn-add-keyword">添加</button>
                         </div>
                     </div>
@@ -2250,7 +2389,7 @@
                         <input type="radio" name="reception_mode" value="intercom">
                         <div>
                             <div class="rule-mode-title">连续对讲</div>
-                            <div class="rule-mode-desc">喊进入口令后持续接收每句话，未打开当前音箱界面时后端自动打断小爱，喊退出口令结束。</div>
+                            <div class="rule-mode-desc">喊进入口令后持续接收，喊退出口令结束。</div>
                         </div>
                     </label>
                     <div class="rule-mode-extra">
@@ -2270,16 +2409,27 @@
                     </div>
                 </div>
 
-                <!-- 独立开关：按手机别名定向推送 -->
+                <!-- 独立开关 1：按手机别名定向推送 -->
                 <div class="rule-switch-card">
                     <label class="rule-check-row">
                         <input type="checkbox" id="rule-targeted-push" checked>
                         <div>
                             <div class="rule-mode-title">按手机别名定向推送</div>
-                            <div class="rule-mode-desc">说出「给+手机别名」（如「发信息给爸爸 买牛奶」）时仅推送给该手机；未指定时推送全部手机。所有手机仍可在历史中查看。</div>
+                            <div class="rule-mode-desc">说出「发送口令+手机别名」（如「发信息给爸爸 买牛奶」）时仅推送给该手机；历史记录均可查看。</div>
                         </div>
                     </label>
                     <div class="rule-alias-preview" id="rule-alias-preview"></div>
+                </div>
+
+                <!-- 独立开关 2：当前音箱前台直收 -->
+                <div class="rule-switch-card">
+                    <label class="rule-check-row">
+                        <input type="checkbox" id="rule-foreground-direct" checked>
+                        <div>
+                            <div class="rule-mode-title">当前音箱前台直收</div>
+                            <div class="rule-mode-desc">打开页面，强制接收当前音箱的全部消息。</div>
+                        </div>
+                    </label>
                 </div>
             </div>
             <div class="notify-footer">
@@ -2313,20 +2463,12 @@
                     <div class="about-section-title">🎮 趣味应用场景</div>
                     <div class="about-scene-grid">
                         <div class="about-scene-item">
-                            <div class="about-scene-head">📻 家庭对讲机</div>
-                            <div class="about-scene-desc">跨房间赛博喊话，吃饭叫人不用扯嗓子</div>
-                        </div>
-                        <div class="about-scene-item">
-                            <div class="about-scene-head">⏰ 夺命连环 Call</div>
-                            <div class="about-scene-desc">音量拉满原音咆哮，专治早上赖床不起</div>
+                            <div class="about-scene-head">📢 远程喊话</div>
+                            <div class="about-scene-desc">孩子喊话实时推送提醒，大人在外也能随时对讲</div>
                         </div>
                         <div class="about-scene-item">
                             <div class="about-scene-head">👻 搞怪整蛊</div>
-                            <div class="about-scene-desc">深夜小爱 TTS 悄悄传话，制造科技惊喜</div>
-                        </div>
-                        <div class="about-scene-item">
-                            <div class="about-scene-head">🐱 远程逗宠</div>
-                            <div class="about-scene-desc">出门在外原声呼唤主子，围观歪头杀</div>
+                            <div class="about-scene-desc">深夜小爱 TTS 悄悄传话，轻松制造科技惊喜</div>
                         </div>
                     </div>
                 </div>
@@ -2339,17 +2481,25 @@
                             <span><strong>PWA 独立应用：</strong>Material Design 3 现代风格，支持添加到手机桌面独立运行，自动适配白天 / 黑夜模式。</span>
                         </div>
                         <div class="about-feature-row">
-                            <span>🎙️</span>
-                            <span><strong>双模延迟发送：</strong>自由切换本人原音与小爱语音，支持松手后 1~10 秒延迟自动发送（可随时取消）及原音试听。</span>
+                            <span>🤖</span>
+                            <span><strong>智能应答与打断：</strong>打开当前音箱页面时自动回复「收到」，后台自动静默打断小爱，告别自说自话。</span>
                         </div>
                         <div class="about-feature-row">
                             <span>💬</span>
                             <span><strong>实时对话记录：</strong>气泡实时显示对方呼叫小爱的内容，完整留存双方对话记录，随时翻看互动详情。</span>
                         </div>
-                        <div class="about-feature-row">
-                            <span>🛡️</span>
-                            <span><strong>贴心安全防线：</strong>音量超过 80% 触发二次预警防惊吓，内置 HTTPS 录音环境检测与友好防呆提示。</span>
-                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="about-section-title">🙏 特别鸣谢</div>
+                    <div class="about-thanks-card">
+                        <span class="about-thanks-icon">💌</span>
+                        <span>
+                            衷心感谢 GitHub 开发者
+                            <a class="about-thanks-link" href="https://github.com/iamcool666" target="_blank" rel="noopener noreferrer">@iamcool666</a>
+                            提交 PR 贡献代码，为本插件新增了 <strong>iPhone 实时消息推送</strong> 与 <strong>桌面角标提醒</strong> 功能，让远程呼唤体验更完整！
+                        </span>
                     </div>
                 </div>
             </div>
@@ -2409,7 +2559,7 @@
     </div>
 
     <script>
-        const APP_VERSION = 'v1.2.0';
+        const APP_VERSION = 'v1.3.0';
 
         // PWA 图标在 HTML 中直接声明为 PNG，避免 iOS 添加到主屏幕时读取 SVG 失败
         const INITIAL_SEARCH = window.location.search;
@@ -2610,14 +2760,35 @@
                 } catch {}
             }
 
-            // ====== 分音箱对话状态、统一历史同步（1 秒轻量轮询 + 前台在线上报 + 自动回「收到」） ======
+            // ====== 分音箱对话状态、统一历史同步与本机未读提醒（样式 B） ======
+            const UNREAD_READ_TS_KEY = 'remote_caller_unread_read_ts_v1';
             let historyScope = 'device'; // 'device' | 'all'
             let currentRuleMode = 'all'; // 'all' | 'keyword' | 'intercom'
             let hasInitializedHistory = false;
+            let wasInBackground = false;
             const lastSeenRemoteTsByDevice = {};
 
             const remoteByDevice = new Map();
             const sentByDevice = new Map();
+
+            let readTsByDevice = {};
+            let hasStoredReadTs = false;
+            try {
+                const rawReadTs = localStorage.getItem(UNREAD_READ_TS_KEY);
+                if (rawReadTs) {
+                    const parsed = JSON.parse(rawReadTs);
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                        readTsByDevice = parsed;
+                        hasStoredReadTs = true;
+                    }
+                }
+            } catch {}
+
+            function saveReadTsMap() {
+                try {
+                    localStorage.setItem(UNREAD_READ_TS_KEY, JSON.stringify(readTsByDevice));
+                } catch {}
+            }
 
             function normalizeTs(rawTs) {
                 const n = Number(rawTs);
@@ -2629,6 +2800,88 @@
                 const key = String(deviceId || '');
                 if (!bucket.has(key)) bucket.set(key, new Map());
                 return bucket.get(key);
+            }
+
+            function getMaxRemoteTsForDevice(did) {
+                const map = remoteByDevice.get(String(did || ''));
+                if (!map) return 0;
+                let maxTs = 0;
+                for (const item of map.values()) {
+                    const t = Number(item.timestamp) || 0;
+                    if (t > maxTs) maxTs = t;
+                }
+                return maxTs;
+            }
+
+            function getUnreadCountForDevice(did) {
+                const key = String(did || '');
+                if (!key) return 0;
+                const map = remoteByDevice.get(key);
+                if (!map || !map.size) return 0;
+                const readTs = Number(readTsByDevice[key]) || 0;
+                let count = 0;
+                for (const item of map.values()) {
+                    if ((Number(item.timestamp) || 0) > readTs) count++;
+                }
+                return count;
+            }
+
+            function getTotalUnreadCount() {
+                let total = 0;
+                for (const did of remoteByDevice.keys()) {
+                    total += getUnreadCountForDevice(did);
+                }
+                return total;
+            }
+
+            function refreshUnreadIndicators() {
+                const total = getTotalUnreadCount();
+                const mascotDot = document.getElementById('mascot-unread-dot');
+                const menuBadge = document.getElementById('menu-history-badge');
+                const scopeBtn = document.getElementById('btn-history-scope');
+
+                if (mascotDot) mascotDot.classList.toggle('show', total > 0);
+                if (menuBadge) {
+                    menuBadge.textContent = total > 99 ? '99+' : (total > 0 ? String(total) : '');
+                    menuBadge.classList.toggle('show', total > 0);
+                }
+                if (scopeBtn) {
+                    const activeDev = selectedDevice || (originalDevices[currentDeviceIndex] || null);
+                    const activeDid = activeDev ? String(activeDev.did) : '';
+                    const curUnread = activeDid ? getUnreadCountForDevice(activeDid) : 0;
+                    const hasOtherUnread = (historyScope === 'device') && (total - curUnread > 0);
+                    scopeBtn.classList.toggle('has-other-unread', hasOtherUnread);
+                }
+            }
+
+            function markDeviceAsRead(did) {
+                const key = String(did || '');
+                if (!key) return;
+                const maxTs = getMaxRemoteTsForDevice(key);
+                if (maxTs > (Number(readTsByDevice[key]) || 0)) {
+                    readTsByDevice[key] = maxTs;
+                    hasStoredReadTs = true;
+                    saveReadTsMap();
+                }
+                refreshBubbleForSelectedDevice();
+                refreshUnreadIndicators();
+            }
+
+            function markAllDevicesAsRead() {
+                let changed = false;
+                for (const did of remoteByDevice.keys()) {
+                    const maxTs = getMaxRemoteTsForDevice(did);
+                    if (maxTs > (Number(readTsByDevice[did]) || 0)) {
+                        readTsByDevice[did] = maxTs;
+                        changed = true;
+                    }
+                }
+                if (changed || !hasStoredReadTs) {
+                    hasStoredReadTs = true;
+                    saveReadTsMap();
+                }
+                refreshBubbleForSelectedDevice();
+                refreshUnreadIndicators();
             }
 
             function formatBubbleTime(ts) {
@@ -2657,20 +2910,26 @@
                 const widget = document.getElementById('bot-reply-widget');
                 const bubble = widget.querySelector('.bot-bubble');
                 document.getElementById('bot-reply-text').textContent = '';
+                document.getElementById('bot-reply-unread').textContent = '';
                 document.getElementById('bot-reply-time').textContent = '';
+                document.getElementById('bot-bubble-footer').classList.remove('has-meta');
                 bubble.classList.add('is-empty');
                 widget.classList.add('show');
             }
 
-            function showBotReply(text, timestamp) {
+            function showBotReply(text, timestamp, unreadCount = 0) {
                 if (!text) {
                     showEmptyBotReply();
                     return;
                 }
                 const widget = document.getElementById('bot-reply-widget');
                 const bubble = widget.querySelector('.bot-bubble');
+                const unreadStr = unreadCount > 0 ? `未读${unreadCount > 99 ? '99+' : unreadCount}条` : '';
+                const timeStr = formatBubbleTime(timestamp);
                 document.getElementById('bot-reply-text').textContent = text;
-                document.getElementById('bot-reply-time').textContent = formatBubbleTime(timestamp);
+                document.getElementById('bot-reply-unread').textContent = unreadStr;
+                document.getElementById('bot-reply-time').textContent = timeStr;
+                document.getElementById('bot-bubble-footer').classList.toggle('has-meta', Boolean(unreadStr || timeStr));
                 bubble.classList.remove('is-empty');
                 widget.classList.add('show');
             }
@@ -2679,6 +2938,7 @@
                 const dev = selectedDevice || (originalDevices[currentDeviceIndex] || null);
                 if (!dev || !dev.did) {
                     showEmptyBotReply();
+                    refreshUnreadIndicators();
                     return;
                 }
                 const did = String(dev.did);
@@ -2687,9 +2947,11 @@
                 const latest = list[list.length - 1];
                 if (!latest) {
                     showEmptyBotReply();
+                    refreshUnreadIndicators();
                     return;
                 }
-                showBotReply(latest.text, latest.timestamp);
+                showBotReply(latest.text, latest.timestamp, getUnreadCountForDevice(did));
+                refreshUnreadIndicators();
             }
 
             function ingestSentMessage(raw) {
@@ -2735,20 +2997,22 @@
             }
 
             // 向后端上报当前页面是否在前台及停留的音箱（切换音箱 / 锁屏切后台时即时同步）
-            let lastReportedPresenceDid = null;
+            let lastReportedPresenceKey = null;
             function reportPresence(force = false) {
-                const activeDid = (document.visibilityState === 'visible' && selectedDevice && selectedDevice.did)
+                const isVisible = document.visibilityState === 'visible';
+                const activeDid = (isVisible && selectedDevice && selectedDevice.did)
                     ? String(selectedDevice.did)
                     : '';
-                if (!force && activeDid === lastReportedPresenceDid) return;
-                lastReportedPresenceDid = activeDid;
+                const key = `${isVisible ? 1 : 0}:${activeDid}`;
+                if (!force && key === lastReportedPresenceKey) return;
+                lastReportedPresenceKey = key;
                 const headers = { 'Content-Type': 'application/json' };
                 const token = getAuthToken();
                 if (token) headers['Authorization'] = 'Bearer ' + token;
                 fetch('/api/v1/jsplugin/remote-caller/presence', {
                     method: 'POST',
                     headers,
-                    body: JSON.stringify({ client_id: MY_CLIENT_ID, device_id: activeDid }),
+                    body: JSON.stringify({ client_id: MY_CLIENT_ID, device_id: activeDid, visible: isVisible }),
                     keepalive: true
                 }).catch(() => {});
             }
@@ -2774,12 +3038,13 @@
                 if (chatHistoryBusy) return;
                 chatHistoryBusy = true;
                 try {
+                    const returningFromBg = wasInBackground;
                     const visibleNow = document.visibilityState === 'visible';
                     const queryActiveDid = (visibleNow && selectedDevice && selectedDevice.did)
                         ? String(selectedDevice.did)
                         : '';
-                    lastReportedPresenceDid = queryActiveDid;
-                    const qs = `?client_id=${encodeURIComponent(MY_CLIENT_ID)}&active_device_id=${encodeURIComponent(queryActiveDid)}`;
+                    lastReportedPresenceKey = `${visibleNow ? 1 : 0}:${queryActiveDid}`;
+                    const qs = `?client_id=${encodeURIComponent(MY_CLIENT_ID)}&active_device_id=${encodeURIComponent(queryActiveDid)}&visible=${visibleNow ? '1' : '0'}`;
                     const res = await absoluteFetch(`/api/v1/jsplugin/remote-caller/history${qs}`, 'GET');
                     const rows = Array.isArray(res?.data) ? res.data : [];
 
@@ -2788,6 +3053,8 @@
                     const selectedDid = (document.visibilityState === 'visible' && selectedDevice && selectedDevice.did)
                         ? String(selectedDevice.did)
                         : '';
+                    const hadPriorUnreadOnSelected = selectedDid ? getUnreadCountForDevice(selectedDid) > 0 : false;
+                    let anyNewRemote = false;
 
                     for (const row of rows) {
                         if (!row || !row.text || !row.device_id) continue;
@@ -2809,6 +3076,7 @@
                                     target_alias: String(row.target_alias || '').trim(),
                                     text: String(row.text || '').trim()
                                 });
+                                anyNewRemote = true;
                             }
                             if (ts > (lastSeenRemoteTsByDevice[did] || 0)) {
                                 lastSeenRemoteTsByDevice[did] = ts;
@@ -2825,13 +3093,46 @@
                         }
                     }
 
-                    hasInitializedHistory = true;
-                    refreshBubbleForSelectedDevice();
-
-                    // 三种接收规则统一：只要页面在前台且当前音箱收到新消息弹出对话框，自动播报「收到」（不进历史）
-                    if (newlyArrivedForSelected.length > 0 && selectedDid && document.visibilityState === 'visible') {
-                        sendAutoAck(selectedDid);
+                    // 首次升级到带未读提醒的版本时，把既有历史作为已读基准，避免误报大量旧未读
+                    if (!hasStoredReadTs) {
+                        for (const did of remoteByDevice.keys()) {
+                            readTsByDevice[did] = getMaxRemoteTsForDevice(did);
+                        }
+                        hasStoredReadTs = true;
+                        saveReadTsMap();
                     }
+
+                    hasInitializedHistory = true;
+                    if (document.visibilityState === 'visible') {
+                        wasInBackground = false;
+                    }
+
+                    const isLiveSelectedArrival = !returningFromBg
+                        && newlyArrivedForSelected.length > 0
+                        && selectedDid
+                        && document.visibilityState === 'visible';
+
+                    // 历史弹窗正开着时，直接把正在看的消息标为已读并刷新列表
+                    const historyOpen = document.getElementById('history-modal')?.classList.contains('show');
+                    if (historyOpen && anyNewRemote) {
+                        if (historyScope === 'all') markAllDevicesAsRead();
+                        else if (selectedDid) markDeviceAsRead(selectedDid);
+                        if (typeof renderHistory === 'function') renderHistory();
+                    }
+
+                    if (isLiveSelectedArrival) {
+                        sendAutoAck(selectedDid);
+                        // 若此前没有积压未读，实时当面看到的这条直接标为已读、不弹未读红点
+                        if (!hadPriorUnreadOnSelected) {
+                            const maxTs = getMaxRemoteTsForDevice(selectedDid);
+                            if (maxTs > (Number(readTsByDevice[selectedDid]) || 0)) {
+                                readTsByDevice[selectedDid] = maxTs;
+                                saveReadTsMap();
+                            }
+                        }
+                    }
+
+                    refreshBubbleForSelectedDevice();
                 } catch {} finally {
                     chatHistoryBusy = false;
                 }
@@ -2862,6 +3163,7 @@
                 fetchSpeakerAliases();
             }
 
+            if (document.visibilityState === 'visible') clearUnreadAppBadge();
             fetchChatHistory();
             fetchPushDevices();
             fetchSpeakerAliases();
@@ -2870,12 +3172,16 @@
                 if (document.visibilityState === 'visible') {
                     syncOnForeground();
                 } else {
+                    wasInBackground = true;
                     reportPresence(true);
                 }
             });
             window.addEventListener('focus', syncOnForeground);
             window.addEventListener('pageshow', syncOnForeground);
-            window.addEventListener('pagehide', () => reportPresence(true));
+            window.addEventListener('pagehide', () => {
+                wasInBackground = true;
+                reportPresence(true);
+            });
 
             // 前台停留时每 1 秒拉一次自己 NAS 内存缓存并保活当前音箱在线状态
             setInterval(() => {
@@ -3566,10 +3872,20 @@
                 syncHistoryTimeToggleUI();
             }
 
+            function clearVisibleHistoryUnread() {
+                if (historyScope === 'all') {
+                    markAllDevicesAsRead();
+                } else {
+                    const activeDev = selectedDevice || (originalDevices[currentDeviceIndex] || null);
+                    if (activeDev && activeDev.did) markDeviceAsRead(activeDev.did);
+                }
+            }
+
             async function openHistoryModal(forceScope = null) {
                 if (forceScope) historyScope = forceScope;
                 showAllHistoryTimes = false;
                 syncHistoryTimeToggleUI();
+                clearVisibleHistoryUnread();
                 renderHistory();
                 historyModal.classList.add('show');
                 try {
@@ -3579,6 +3895,7 @@
                         fetchSpeakerAliases()
                     ]);
                     if (historyModal.classList.contains('show')) {
+                        clearVisibleHistoryUnread();
                         renderHistory();
                     }
                 } catch {}
@@ -3593,6 +3910,7 @@
             });
             btnHistoryScope.addEventListener('click', () => {
                 historyScope = historyScope === 'device' ? 'all' : 'device';
+                clearVisibleHistoryUnread();
                 renderHistory();
             });
             btnHistoryTime.addEventListener('click', toggleAllHistoryTimes);
@@ -3745,8 +4063,8 @@
             const ruleCardAll = document.getElementById('rule-card-all');
             const ruleCardKeyword = document.getElementById('rule-card-keyword');
             const ruleCardIntercom = document.getElementById('rule-card-intercom');
-            const ruleIgnoreBackHome = document.getElementById('rule-ignore-back-home');
             const ruleTargetedPush = document.getElementById('rule-targeted-push');
+            const ruleForegroundDirect = document.getElementById('rule-foreground-direct');
             const ruleAliasPreview = document.getElementById('rule-alias-preview');
             const ruleIntercomTip = document.getElementById('rule-intercom-tip');
             const ruleKeywordTags = document.getElementById('rule-keyword-tags');
@@ -3759,11 +4077,11 @@
 
             let rulesDraft = {
                 mode: 'all',
-                ignore_back_home: true,
-                keyword_prefixes: ['发信息', '传话'],
+                keyword_prefixes: ['发信息', '发消息'],
                 intercom_enter_keywords: ['发信息'],
                 intercom_exit_keywords: ['退出对讲'],
-                targeted_push: true
+                targeted_push: true,
+                foreground_direct_receive: true
             };
             let miotIntercomMeta = { supported: true, global_enabled: true };
 
@@ -3860,17 +4178,17 @@
                     if (rulesRes && rulesRes.success && rulesRes.data) {
                         rulesDraft = {
                             mode: rulesRes.data.mode || 'all',
-                            ignore_back_home: rulesRes.data.ignore_back_home !== false,
-                            keyword_prefixes: [...(rulesRes.data.keyword_prefixes || ['发信息', '传话'])],
+                            keyword_prefixes: [...(rulesRes.data.keyword_prefixes || ['发信息', '发消息'])],
                             intercom_enter_keywords: [...(rulesRes.data.intercom_enter_keywords || ['发信息'])],
                             intercom_exit_keywords: [...(rulesRes.data.intercom_exit_keywords || ['退出对讲'])],
-                            targeted_push: rulesRes.data.targeted_push !== false
+                            targeted_push: rulesRes.data.targeted_push !== false,
+                            foreground_direct_receive: rulesRes.data.foreground_direct_receive !== false
                         };
                         currentRuleMode = rulesDraft.mode;
                         miotIntercomMeta = rulesRes.miot_intercom || { supported: false, global_enabled: false };
                     }
-                    ruleIgnoreBackHome.checked = rulesDraft.ignore_back_home;
                     ruleTargetedPush.checked = rulesDraft.targeted_push;
+                    ruleForegroundDirect.checked = rulesDraft.foreground_direct_receive;
                     renderTagGroup(ruleKeywordTags, rulesDraft.keyword_prefixes);
                     renderTagGroup(ruleEnterTags, rulesDraft.intercom_enter_keywords);
                     renderTagGroup(ruleExitTags, rulesDraft.intercom_exit_keywords);
@@ -3901,11 +4219,12 @@
                 try {
                     const payload = {
                         mode: rulesDraft.mode,
-                        ignore_back_home: ruleIgnoreBackHome.checked,
+                        ignore_back_home: true,
                         keyword_prefixes: rulesDraft.keyword_prefixes,
                         intercom_enter_keywords: rulesDraft.intercom_enter_keywords,
                         intercom_exit_keywords: rulesDraft.intercom_exit_keywords,
-                        targeted_push: ruleTargetedPush.checked
+                        targeted_push: ruleTargetedPush.checked,
+                        foreground_direct_receive: ruleForegroundDirect.checked
                     };
                     const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/rules', 'POST', payload);
                     if (res && res.success) {
@@ -4248,7 +4567,7 @@
                 notifyDiagTrace.textContent = '正在读取推送记录…';
                 try {
                     const db = await new Promise((resolve, reject) => {
-                        const request = indexedDB.open('remote-caller-push-diagnostics', 1);
+                        const request = indexedDB.open('remote-caller-push-diagnostics');
                         request.onsuccess = () => resolve(request.result);
                         request.onerror = () => reject(request.error || new Error('IndexedDB 打开失败'));
                         request.onblocked = () => reject(new Error('IndexedDB 打开被阻塞'));
@@ -4408,6 +4727,35 @@
                 });
             }
 
+            const notifyMuteWhenOpen = document.getElementById('notify-mute-when-open');
+
+            async function loadPushSettings() {
+                try {
+                    const res = await absoluteFetch('/api/v1/jsplugin/remote-caller/push/settings', 'GET');
+                    if (res && res.success && res.data && notifyMuteWhenOpen) {
+                        notifyMuteWhenOpen.checked = res.data.mute_when_open !== false;
+                    }
+                } catch {}
+            }
+
+            if (notifyMuteWhenOpen) {
+                notifyMuteWhenOpen.addEventListener('change', async () => {
+                    const checked = notifyMuteWhenOpen.checked;
+                    notifyMuteWhenOpen.disabled = true;
+                    try {
+                        await absoluteFetch('/api/v1/jsplugin/remote-caller/push/settings', 'POST', {
+                            mute_when_open: checked
+                        });
+                        announce(checked ? '已开启：界面打开时不推送' : '已关闭：界面打开时仍推送');
+                    } catch (e) {
+                        notifyMuteWhenOpen.checked = !checked;
+                        alert('保存设置失败：' + (e?.payload?.error || e?.message || '未知错误'));
+                    } finally {
+                        notifyMuteWhenOpen.disabled = false;
+                    }
+                });
+            }
+
             function closeNotificationModal() {
                 notifyModal.classList.remove('show');
             }
@@ -4418,6 +4766,7 @@
                 if (resetBanner) renderDefaultNotifyBanner();
                 renderNotifyPrimaryButton();
                 notifyModal.classList.add('show');
+                loadPushSettings();
                 renderNotifyDevicesList();
             }
 

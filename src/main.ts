@@ -15,6 +15,7 @@ const router = createRouter();
 const PAT_RECORD_KEY = 'remote_caller_pat_v1';
 const SPEAKER_ALIASES_KEY = 'remote_caller_speaker_aliases_v1';
 const RECEPTION_RULES_KEY = 'remote_caller_reception_rules_v1';
+const PUSH_SETTINGS_KEY = 'remote_caller_push_settings_v1';
 const WEBHOOK_NAME = '远程呼唤';
 const CHAT_HISTORY_FILE = 'data/chat_history.json';
 const LEGACY_SENT_HISTORY_FILE = 'data/sent_history.json';
@@ -30,6 +31,11 @@ type ReceptionRules = {
     intercom_enter_keywords: string[];
     intercom_exit_keywords: string[];
     targeted_push: boolean;
+    foreground_direct_receive: boolean;
+};
+
+type PushSettings = {
+    mute_when_open: boolean;
 };
 
 type ChatHistoryItem = {
@@ -49,20 +55,26 @@ type ChatHistoryItem = {
 const DEFAULT_RULES: ReceptionRules = {
     mode: 'all',
     ignore_back_home: true,
-    keyword_prefixes: ['发信息', '传话'],
+    keyword_prefixes: ['发信息', '发消息'],
     intercom_enter_keywords: ['发信息'],
     intercom_exit_keywords: ['退出对讲'],
-    targeted_push: true
+    targeted_push: true,
+    foreground_direct_receive: true
+};
+
+const DEFAULT_PUSH_SETTINGS: PushSettings = {
+    mute_when_open: true
 };
 
 let rulesCache: ReceptionRules | null = null;
+let pushSettingsCache: PushSettings | null = null;
 let chatHistoryCache: ChatHistoryItem[] | null = null;
 let chatHistoryWriteChain: Promise<void> = Promise.resolve();
 const seenIncomingKeys = new Set<string>();
 const lastBackendInterruptByDevice: Record<string, number> = {};
 const deviceAccountMap: Record<string, string> = {};
 let deviceAccountFetchedAt = 0;
-const activeClientPresence: Record<string, { deviceId: string; updatedAt: number }> = {};
+const activeClientPresence: Record<string, { visible: boolean; deviceId: string; updatedAt: number }> = {};
 
 function getReqBodyText(body: any): string {
     if (!body) return '';
@@ -104,30 +116,44 @@ function normalizeTs(rawTs: any): number {
     return n < 1e12 ? n * 1000 : n;
 }
 
-function updateClientPresence(clientId: string, deviceId: string): void {
+function updateClientPresence(clientId: string, deviceId: string, visible: boolean): void {
     const cid = String(clientId || '').trim();
     if (!cid) return;
-    const did = String(deviceId || '').trim();
-    if (!did) {
+    if (!visible) {
         delete activeClientPresence[cid];
         return;
     }
-    activeClientPresence[cid] = { deviceId: did, updatedAt: Date.now() };
+    activeClientPresence[cid] = {
+        visible: true,
+        deviceId: String(deviceId || '').trim(),
+        updatedAt: Date.now()
+    };
+}
+
+function pruneExpiredPresence(): number {
+    const now = Date.now();
+    for (const cid of Object.keys(activeClientPresence)) {
+        const entry = activeClientPresence[cid];
+        if (!entry || !entry.visible || now - entry.updatedAt > ACTIVE_PRESENCE_TTL_MS) {
+            delete activeClientPresence[cid];
+        }
+    }
+    return now;
 }
 
 function isDeviceActivelyViewed(deviceId: string): boolean {
     const target = String(deviceId || '').trim();
     if (!target) return false;
-    const now = Date.now();
+    pruneExpiredPresence();
     for (const cid of Object.keys(activeClientPresence)) {
-        const entry = activeClientPresence[cid];
-        if (!entry || now - entry.updatedAt > ACTIVE_PRESENCE_TTL_MS) {
-            delete activeClientPresence[cid];
-            continue;
-        }
-        if (entry.deviceId === target) return true;
+        if (activeClientPresence[cid].deviceId === target) return true;
     }
     return false;
+}
+
+function getOpenClientIds(): string[] {
+    pruneExpiredPresence();
+    return Object.keys(activeClientPresence);
 }
 
 function sanitizeKeywords(list: any, fallback: string[]): string[] {
@@ -151,11 +177,14 @@ function normalizeRules(raw: any): ReceptionRules {
     const exitKw = sanitizeKeywords(raw?.intercom_exit_keywords, DEFAULT_RULES.intercom_exit_keywords);
     return {
         mode,
-        ignore_back_home: raw?.ignore_back_home !== undefined ? Boolean(raw.ignore_back_home) : DEFAULT_RULES.ignore_back_home,
+        ignore_back_home: true,
         keyword_prefixes: kw.length ? kw : [...DEFAULT_RULES.keyword_prefixes],
         intercom_enter_keywords: enterKw.length ? enterKw : [...DEFAULT_RULES.intercom_enter_keywords],
         intercom_exit_keywords: exitKw.length ? exitKw : [...DEFAULT_RULES.intercom_exit_keywords],
-        targeted_push: raw?.targeted_push !== undefined ? Boolean(raw.targeted_push) : DEFAULT_RULES.targeted_push
+        targeted_push: raw?.targeted_push !== undefined ? Boolean(raw.targeted_push) : DEFAULT_RULES.targeted_push,
+        foreground_direct_receive: raw?.foreground_direct_receive !== undefined
+            ? Boolean(raw.foreground_direct_receive)
+            : DEFAULT_RULES.foreground_direct_receive
     };
 }
 
@@ -171,6 +200,27 @@ async function saveReceptionRules(next: ReceptionRules): Promise<ReceptionRules>
     rulesCache = normalized;
     await songloft.persistentStorage.set(RECEPTION_RULES_KEY, normalized);
     return normalized;
+}
+
+async function getPushSettings(): Promise<PushSettings> {
+    if (pushSettingsCache) return pushSettingsCache;
+    const saved: any = await songloft.persistentStorage.get(PUSH_SETTINGS_KEY);
+    pushSettingsCache = {
+        mute_when_open: saved?.mute_when_open !== undefined
+            ? Boolean(saved.mute_when_open)
+            : DEFAULT_PUSH_SETTINGS.mute_when_open
+    };
+    return pushSettingsCache;
+}
+
+async function savePushSettings(next: Partial<PushSettings>): Promise<PushSettings> {
+    const current = await getPushSettings();
+    const updated: PushSettings = {
+        mute_when_open: next.mute_when_open !== undefined ? Boolean(next.mute_when_open) : current.mute_when_open
+    };
+    pushSettingsCache = updated;
+    await songloft.persistentStorage.set(PUSH_SETTINGS_KEY, updated);
+    return updated;
 }
 
 // ================= 永久 Token 存取与验活 =================
@@ -262,7 +312,8 @@ router.post('/token', async (req: HTTPRequest) => {
 router.post('/presence', async (req: HTTPRequest) => {
     try {
         const body = JSON.parse(getReqBodyText(req.body) || '{}');
-        updateClientPresence(String(body.client_id || ''), String(body.device_id || ''));
+        const visible = body.visible !== undefined ? Boolean(body.visible) : Boolean(body.device_id);
+        updateClientPresence(String(body.client_id || ''), String(body.device_id || ''), visible);
         return jsonResponse({ success: true });
     } catch {
         return jsonResponse({ success: true });
@@ -535,7 +586,8 @@ router.get('/history', async (req: HTTPRequest) => {
         await chatHistoryWriteChain;
         const query = parseQuery(req.query);
         if (query.client_id) {
-            updateClientPresence(String(query.client_id), String(query.active_device_id || ''));
+            const visible = query.visible !== '0';
+            updateClientPresence(String(query.client_id), String(query.active_device_id || ''), visible);
         }
         const deviceId = String(query.device_id || '').trim();
         const all = await readChatHistory();
@@ -734,17 +786,29 @@ async function handleIncomingRemoteMessage(input: {
     text: string;
 }): Promise<void> {
     const rules = await getReceptionRules();
-    if (input.source === 'webhook' && rules.mode === 'intercom') return;
-    if (input.source === 'intercom' && rules.mode !== 'intercom') return;
-
     const rawText = String(input.text || '').trim();
     const deviceId = String(input.device_id || '').trim();
     if (!rawText || !deviceId) return;
 
-    // 过滤触屏音箱静默下发的「退出」（同时兼容旧的「返回桌面」）
+    const isActivelyViewed = isDeviceActivelyViewed(deviceId);
+    const allowForegroundDirect = Boolean(rules.foreground_direct_receive && isActivelyViewed);
+
+    if (input.source === 'intercom' && rules.mode !== 'intercom') return;
+    if (input.source === 'webhook' && rules.mode === 'intercom') {
+        if (!allowForegroundDirect) return;
+    }
+
+    // 始终默认过滤触屏音箱静默下发的「退出」（兼容旧「返回桌面」）
     const cleanForIgnore = rawText.replace(/[。！!？?.\s]/g, '');
-    if (rules.ignore_back_home && (cleanForIgnore === '退出' || cleanForIgnore === '返回桌面')) {
+    if (cleanForIgnore === '退出' || cleanForIgnore === '返回桌面') {
         return;
+    }
+
+    if (input.source === 'webhook' && rules.mode === 'intercom') {
+        if (rules.intercom_enter_keywords.includes(cleanForIgnore) || rules.intercom_exit_keywords.includes(cleanForIgnore)) {
+            return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 350));
     }
 
     const ts = normalizeTs(input.timestamp);
@@ -757,14 +821,26 @@ async function handleIncomingRemoteMessage(input: {
 
     let finalContent = rawText;
     let targetAlias = '';
+    let shouldPush = true;
 
     if (rules.mode === 'keyword') {
         const parsed = parseKeywordModeMessage(rawText, rules.keyword_prefixes, aliasList, rules.targeted_push);
-        if (!parsed.matched) return;
-        finalContent = parsed.content;
-        targetAlias = parsed.targetAlias;
+        if (parsed.matched) {
+            finalContent = parsed.content;
+            targetAlias = parsed.targetAlias;
+        } else if (allowForegroundDirect) {
+            finalContent = rawText;
+            targetAlias = '';
+            shouldPush = false;
+        } else {
+            return;
+        }
     } else if (rules.mode === 'intercom') {
-        if (rules.targeted_push && aliasList.length) {
+        if (input.source === 'webhook') {
+            finalContent = rawText;
+            targetAlias = '';
+            shouldPush = false;
+        } else if (rules.targeted_push && aliasList.length) {
             const extracted = extractTargetAlias(rawText, aliasList, 'strict');
             finalContent = extracted.content;
             targetAlias = extracted.targetAlias;
@@ -777,10 +853,8 @@ async function handleIncomingRemoteMessage(input: {
         }
     }
 
-    // 单句口令命中 & 连续对讲模式：仅当没有前端停留在当前音箱界面时，由后端发「。」打断小爱；
-    // 若前端正打开并停留在当前音箱，跳过「。」，交由前端弹出气泡后自动回复「收到」。
     if (rules.mode === 'keyword' || rules.mode === 'intercom') {
-        if (!isDeviceActivelyViewed(deviceId)) {
+        if (!isActivelyViewed) {
             interruptXiaoAiBackend(input.account_id, deviceId).catch(() => {});
         }
     }
@@ -796,8 +870,10 @@ async function handleIncomingRemoteMessage(input: {
         target_alias: targetAlias,
         text: finalContent
     });
-    if (!added) return;
+    if (!added || !shouldPush) return;
 
+    const pushSettings = await getPushSettings();
+    const excludeClientIds = pushSettings.mute_when_open ? getOpenClientIds() : [];
     const aliases = await getSpeakerAliases();
     const displaySpeaker = (deviceId && aliases[deviceId]) || input.device_name;
 
@@ -808,7 +884,10 @@ async function handleIncomingRemoteMessage(input: {
             tag: `xiaoai-${deviceId}-${ts}`,
             url: '/api/v1/jsplugin/remote-caller/'
         },
-        targetAlias ? { deviceName: targetAlias } : undefined
+        {
+            deviceName: targetAlias || undefined,
+            excludeClientIds
+        }
     );
 }
 
@@ -883,13 +962,33 @@ router.post('/webhook', async (req: HTTPRequest) => {
     }
 });
 
-// ================= Web Push 订阅、设备管理与测试路由 =================
+// ================= Web Push 订阅、设置、设备管理与测试路由 =================
 
 router.get('/push/config', async () => {
     try {
         return jsonResponse({ success: true, publicKey: await getVapidPublicKey() });
     } catch (e: any) {
         return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.get('/push/settings', async () => {
+    try {
+        return jsonResponse({ success: true, data: await getPushSettings() });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 500);
+    }
+});
+
+router.post('/push/settings', async (req: HTTPRequest) => {
+    try {
+        const payload = JSON.parse(getReqBodyText(req.body) || '{}');
+        const saved = await savePushSettings({
+            mute_when_open: payload.mute_when_open
+        });
+        return jsonResponse({ success: true, data: saved });
+    } catch (e: any) {
+        return jsonResponse({ success: false, error: e.message || String(e) }, 400);
     }
 });
 
